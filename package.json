@@ -1,6 +1,6 @@
 {
   "name": "mac-free-space",
-  "version": "0.11.3",
+  "version": "0.11.4",
   "type": "commonjs",
   "description": "Мониторинг дискового пространства и безопасная очистка macOS от мусора",
   "main": "dist-electron/main/index.cjs",
@@ -37,14 +37,12 @@
         {
           "target": "dmg",
           "arch": [
-            "x64",
             "arm64"
           ]
         },
         {
           "target": "zip",
           "arch": [
-            "x64",
             "arm64"
           ]
         }
