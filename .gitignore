@@ -19,7 +19,7 @@ yarn-error.log*
 *.pem
 *.key
 
-# Editor / OS
+# Editor / OS / AI Assistant
 .DS_Store
 .idea/
 .vscode/
@@ -27,4 +27,6 @@ yarn-error.log*
 *.ntvs*
 *.njsproj
 *.sln
+.gemini/
+
 
