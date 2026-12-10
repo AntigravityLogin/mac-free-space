@@ -85,8 +85,8 @@ export async function getDetailedMemoryInfo(): Promise<MemoryDetailedInfo> {
     if (totalMatch) swapTotal = parseMemorySizeStr(`${totalMatch[1]}${totalMatch[2] || 'M'}`)
     if (usedMatch) swapUsed = parseMemorySizeStr(`${usedMatch[1]}${usedMatch[2] || 'M'}`)
     if (freeMatch) swapFree = parseMemorySizeStr(`${freeMatch[1]}${freeMatch[2] || 'M'}`)
-  } catch (err: any) {
-    // fallback
+  } catch (err) {
+    logger.warn('memory', `Не удалось прочитать vm.swapusage, swap останется 0 (${(err as Error)?.message || err})`)
   }
 
   // Memory pressure

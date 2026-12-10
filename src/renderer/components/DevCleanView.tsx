@@ -23,7 +23,7 @@ export const DevCleanView: React.FC = () => {
         setSelectedIds(new Set(data.map((i: CleanableItem) => i.id)))
       }
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setLoading(false)
     }
@@ -58,7 +58,7 @@ export const DevCleanView: React.FC = () => {
       setShowConfirm(false)
       await scan()
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setCleaning(false)
     }

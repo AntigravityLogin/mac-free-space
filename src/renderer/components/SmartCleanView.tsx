@@ -27,7 +27,7 @@ export const SmartCleanView: React.FC = () => {
         setSelectedIds(new Set(data.map((i: CleanableItem) => i.id)))
       }
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setLoading(false)
     }
@@ -122,7 +122,7 @@ export const SmartCleanView: React.FC = () => {
           : 'Расширенное сканирование завершено: нового мусора не найдено (или он уже включён выше).',
       )
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setExtendedScanning(false)
     }
@@ -159,7 +159,7 @@ export const SmartCleanView: React.FC = () => {
       setShowConfirm(false)
       await scan()
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setCleaning(false)
     }

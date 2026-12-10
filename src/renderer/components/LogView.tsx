@@ -69,7 +69,7 @@ export const LogView: React.FC = () => {
           setLogs(initial || [])
         }
       } catch (err) {
-        console.error('Failed to load logs:', err)
+        window.electronAPI?.log?.('error', 'ui', 'Failed to load logs:' + ': ' + String(err))
       } finally {
         setLoading(false)
       }
@@ -105,7 +105,7 @@ export const LogView: React.FC = () => {
         setExpandedIds(new Set())
       }
     } catch (err) {
-      console.error('Failed to clear logs:', err)
+      window.electronAPI?.log?.('error', 'ui', 'Failed to clear logs:' + ': ' + String(err))
     }
   }
 
@@ -116,7 +116,7 @@ export const LogView: React.FC = () => {
         setLogs(fresh || [])
       }
     } catch (err) {
-      console.error('Failed to refresh logs:', err)
+      window.electronAPI?.log?.('error', 'ui', 'Failed to refresh logs:' + ': ' + String(err))
     }
   }
 

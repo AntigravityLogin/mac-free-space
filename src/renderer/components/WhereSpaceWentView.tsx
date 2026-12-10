@@ -25,7 +25,7 @@ export const WhereSpaceWentView: React.FC<WhereSpaceWentProps> = ({ onNavigate }
         setData(res)
       }
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setLoading(false)
     }
@@ -53,7 +53,7 @@ export const WhereSpaceWentView: React.FC<WhereSpaceWentProps> = ({ onNavigate }
       setDeletingCategory(null)
       await loadBreakdown()
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setActionLoading(false)
     }

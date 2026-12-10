@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { AppInstallInfo, UninstallPlan, UninstallResult, LogEntry } from '../types'
 
 const api = {
   // Storage breakdown ("Where did space go")
@@ -53,12 +54,12 @@ const api = {
   scanApplications: () => ipcRenderer.invoke('apps:scan'),
 
   // Uninstaller Pro
-  scanInstalledAppsWithDetails: () => ipcRenderer.invoke('uninstaller:scanApps'),
-  createUninstallPlan: (appInfo: any, includeProtected?: boolean) =>
+  scanInstalledAppsWithDetails: (): Promise<AppInstallInfo[]> => ipcRenderer.invoke('uninstaller:scanApps'),
+  createUninstallPlan: (appInfo: AppInstallInfo, includeProtected?: boolean): Promise<UninstallPlan> =>
     ipcRenderer.invoke('uninstaller:createPlan', appInfo, includeProtected),
-  executeUninstall: (plan: any, permanent?: boolean) =>
+  executeUninstall: (plan: UninstallPlan, permanent?: boolean): Promise<UninstallResult> =>
     ipcRenderer.invoke('uninstaller:execute', plan, permanent),
-  executeBatchUninstall: (plans: any[], permanent?: boolean) =>
+  executeBatchUninstall: (plans: UninstallPlan[], permanent?: boolean): Promise<UninstallResult[]> =>
     ipcRenderer.invoke('uninstaller:executeBatch', plans, permanent),
 
   // Orphaned leftovers
@@ -111,17 +112,23 @@ const api = {
   clearLogs: () => ipcRenderer.invoke('logs:clear'),
   log: (level: string, category: string, message: string, details?: any) =>
     ipcRenderer.invoke('logs:add', level, category, message, details),
-  onLogEntry: (callback: (entry: any) => void) => {
-    const handler = (_: any, entry: any) => callback(entry)
+  onLogEntry: (callback: (entry: LogEntry) => void) => {
+    const handler = (_: unknown, entry: LogEntry) => callback(entry)
     ipcRenderer.on('log:entry', handler)
     return () => {
       ipcRenderer.removeListener('log:entry', handler)
     }
   },
 
-  // Scan progress & cancellation
-  onScanProgress: (callback: (progress: any) => void) => {
-    const handler = (_: any, progress: any) => callback(progress)
+  // Scan cache management (handlers registered in main ipc.ts)
+  getScanCacheStats: () => ipcRenderer.invoke('cache:getStats'),
+  invalidateScanCaches: () => ipcRenderer.invoke('cache:invalidateScans'),
+  invalidateAllCaches: () => ipcRenderer.invoke('cache:invalidateAll'),
+
+  // Scan progress & cancellation. scanId arrives with every 'scan:progress'
+  // event via onScanProgress below; pass it back to cancel that scan.
+  onScanProgress: (callback: (progress: { scanId: string; currentPath: string; bytesScanned: number; itemsScanned: number; depth: number; isComplete: boolean }) => void) => {
+    const handler = (_: unknown, progress: { scanId: string; currentPath: string; bytesScanned: number; itemsScanned: number; depth: number; isComplete: boolean }) => callback(progress)
     ipcRenderer.on('scan:progress', handler)
     return () => {
       ipcRenderer.removeListener('scan:progress', handler)
@@ -136,7 +143,7 @@ const api = {
 
   // Tray -> renderer navigation
   onNavigateTab: (callback: (tab: string) => void) => {
-    const handler = (_: any, tab: string) => callback(tab)
+    const handler = (_: unknown, tab: string) => callback(tab)
     ipcRenderer.on('navigate-tab', handler)
     return () => {
       ipcRenderer.removeListener('navigate-tab', handler)

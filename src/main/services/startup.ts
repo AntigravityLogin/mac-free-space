@@ -1,13 +1,82 @@
 import * as fs from 'fs/promises'
 import * as path from 'path'
 import * as os from 'os'
-import { exec } from 'child_process'
+import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { StartupItem } from '../../types'
 import { logger } from './logger'
 import { CACHE_KEYS, CACHE_TTL, withCache, scanCache } from './cache'
 
-const execAsync = promisify(exec)
+const execFileAsync = promisify(execFile)
+
+/** Directories startup items may legitimately live in. Anything else is rejected. */
+export const STARTUP_ALLOWED_DIRS: string[] = [
+  path.join(os.homedir(), 'Library', 'LaunchAgents'),
+  '/Library/LaunchAgents',
+  '/Library/LaunchDaemons',
+]
+
+const LAUNCH_LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/
+
+/** launchd labels are reverse-DNS-ish tokens; reject anything shell/launchctl-hostile. */
+export function isValidLaunchLabel(label: unknown): label is string {
+  return typeof label === 'string' && LAUNCH_LABEL_RE.test(label)
+}
+
+/**
+ * Validate a startup-item path coming from the renderer: must be a .plist
+ * (optionally .plist.disabled) directly inside an allowed Launch* directory.
+ * Returns the resolved path or throws.
+ */
+export function validateStartupPath(itemPath: unknown): string {
+  if (typeof itemPath !== 'string' || itemPath.trim() === '') {
+    throw new Error('Некорректный путь элемента автозагрузки')
+  }
+  const resolved = path.resolve(itemPath)
+  const base = path.basename(resolved)
+  // Strict filename charset: real launch plists are label-like names.
+  // This also keeps any downstream AppleScript/shell usage injection-proof.
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.plist(\.disabled)?$/.test(base)) {
+    throw new Error('Элемент автозагрузки должен быть .plist файлом с корректным именем')
+  }
+  const dir = path.dirname(resolved)
+  const allowed = STARTUP_ALLOWED_DIRS.some((d) => path.resolve(d) === dir)
+  if (!allowed) {
+    throw new Error(`Путь вне разрешённых каталогов автозагрузки: ${itemPath}`)
+  }
+  return resolved
+}
+
+function guiDomain(): string {
+  const uid = process.getuid ? process.getuid() : 501
+  return `gui/${uid}`
+}
+
+/** Load a plist with modern bootstrap, falling back to legacy `launchctl load`. No shell involved. */
+async function launchctlLoad(plistPath: string): Promise<void> {
+  try {
+    await execFileAsync('launchctl', ['bootstrap', guiDomain(), plistPath])
+  } catch {
+    await execFileAsync('launchctl', ['load', plistPath]).catch(() => {})
+  }
+}
+
+/** Unload by label (modern) or by plist path (legacy). No shell involved. */
+async function launchctlUnload(plistPath: string, label?: string): Promise<void> {
+  if (label && isValidLaunchLabel(label)) {
+    try {
+      await execFileAsync('launchctl', ['bootout', `${guiDomain()}/${label}`])
+      return
+    } catch {
+      // fall through to path-based variants
+    }
+  }
+  try {
+    await execFileAsync('launchctl', ['bootout', guiDomain(), plistPath])
+  } catch {
+    await execFileAsync('launchctl', ['unload', plistPath]).catch(() => {})
+  }
+}
 
 async function scanStartupItemsInternal(): Promise<StartupItem[]> {
   logger.info('startup', 'Запущено сканирование элементов автозагрузки (LaunchAgents, LaunchDaemons)...')
@@ -21,7 +90,7 @@ async function scanStartupItemsInternal(): Promise<StartupItem[]> {
   // Get active launchctl items
   const runningLabels = new Map<string, number>()
   try {
-    const { stdout } = await execAsync('launchctl list 2>/dev/null || true')
+    const { stdout } = await execFileAsync('launchctl', ['list']).catch(() => ({ stdout: '' }))
     const lines = stdout.split('\n')
     for (const line of lines) {
       // Format: PID Status Label
@@ -38,7 +107,7 @@ async function scanStartupItemsInternal(): Promise<StartupItem[]> {
       }
     }
   } catch (e) {
-    // Ignore launchctl list errors
+    logger.warn('startup', `launchctl list недоступен: ${(e as Error)?.message || e}`)
   }
 
   const items: StartupItem[] = []
@@ -112,8 +181,9 @@ export async function scanStartupItems(): Promise<StartupItem[]> {
   return withCache(CACHE_KEYS.STARTUP_ITEMS, scanStartupItemsInternal, CACHE_TTL.LONG)
 }
 
-export async function toggleStartupItem(itemPath: string): Promise<{ success: boolean; newPath?: string; error?: string }> {
+export async function toggleStartupItem(rawItemPath: string): Promise<{ success: boolean; newPath?: string; error?: string }> {
   try {
+    const itemPath = validateStartupPath(rawItemPath)
     const isEnabling = itemPath.endsWith('.disabled')
     let targetPath = itemPath
     let actualPlistPath = itemPath
@@ -125,10 +195,7 @@ export async function toggleStartupItem(itemPath: string): Promise<{ success: bo
       logger.success('startup', `Служба автозагрузки включена: ${path.basename(targetPath)}`)
       
       // Automatically start/load it when enabling
-      try {
-        const uid = process.getuid ? process.getuid() : 501
-        await execAsync(`launchctl bootstrap gui/${uid} "${actualPlistPath}" 2>/dev/null || launchctl load "${actualPlistPath}" 2>/dev/null || true`)
-      } catch {}
+      await launchctlLoad(actualPlistPath).catch(() => {})
     } else {
       targetPath = itemPath + '.disabled'
       actualPlistPath = itemPath
@@ -140,8 +207,7 @@ export async function toggleStartupItem(itemPath: string): Promise<{ success: bo
         const labelMatch = content.match(/<key>Label<\/key>\s*<string>([^<]+)<\/string>/)
         if (labelMatch) fileLabel = labelMatch[1]
 
-        const uid = process.getuid ? process.getuid() : 501
-        await execAsync(`launchctl bootout gui/${uid}/${fileLabel} 2>/dev/null || launchctl bootout gui/${uid} "${itemPath}" 2>/dev/null || launchctl unload "${itemPath}" 2>/dev/null || true`)
+        await launchctlUnload(itemPath, fileLabel)
       } catch {}
 
       await fs.rename(itemPath, targetPath)
@@ -149,36 +215,39 @@ export async function toggleStartupItem(itemPath: string): Promise<{ success: bo
     }
     return { success: true, newPath: targetPath }
   } catch (err: any) {
-    logger.error('startup', `Ошибка переключения автозагрузки для ${itemPath}: ${err.message}`)
+    logger.error('startup', `Ошибка переключения автозагрузки для ${rawItemPath}: ${err.message}`)
     return { success: false, error: err.message }
   }
 }
 
-export async function stopStartupItem(itemPath: string, label: string): Promise<{ success: boolean; error?: string }> {
+export async function stopStartupItem(rawItemPath: string, rawLabel: string): Promise<{ success: boolean; error?: string }> {
   try {
-    const uid = process.getuid ? process.getuid() : 501
-    // Try modern bootout first, then unload
-    await execAsync(`launchctl bootout gui/${uid}/${label} 2>/dev/null || launchctl bootout gui/${uid} "${itemPath}" 2>/dev/null || launchctl unload "${itemPath}" 2>/dev/null || true`)
+    const itemPath = validateStartupPath(rawItemPath)
+    if (!isValidLaunchLabel(rawLabel)) {
+      return { success: false, error: 'Некорректный Label службы' }
+    }
+    const label = rawLabel
+    await launchctlUnload(itemPath, label)
     logger.success('startup', `Служба остановлена: ${label}`)
     // Invalidate startup cache after change
     scanCache.invalidate(CACHE_KEYS.STARTUP_ITEMS)
     return { success: true }
   } catch (err: any) {
-    logger.error('startup', `Ошибка остановки службы ${label}: ${err.message}`)
+    logger.error('startup', `Ошибка остановки службы ${rawLabel}: ${err.message}`)
     return { success: false, error: err.message }
   }
 }
 
-export async function startStartupItem(itemPath: string): Promise<{ success: boolean; error?: string }> {
+export async function startStartupItem(rawItemPath: string): Promise<{ success: boolean; error?: string }> {
   try {
-    const uid = process.getuid ? process.getuid() : 501
-    await execAsync(`launchctl bootstrap gui/${uid} "${itemPath}" 2>/dev/null || launchctl load "${itemPath}" 2>/dev/null`)
+    const itemPath = validateStartupPath(rawItemPath)
+    await launchctlLoad(itemPath)
     logger.success('startup', `Служба запущена: ${path.basename(itemPath)}`)
     // Invalidate startup cache after change
     scanCache.invalidate(CACHE_KEYS.STARTUP_ITEMS)
     return { success: true }
   } catch (err: any) {
-    logger.error('startup', `Ошибка запуска службы ${itemPath}: ${err.message}`)
+    logger.error('startup', `Ошибка запуска службы ${rawItemPath}: ${err.message}`)
     return { success: false, error: err.message }
   }
 }

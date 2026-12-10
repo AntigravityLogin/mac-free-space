@@ -24,7 +24,7 @@ export const FullDiskAccessBanner: React.FC<Props> = ({ onPermissionChange, comp
         setTimeout(() => setJustChecked(false), 2500)
       }
     } catch (err) {
-      console.error('Failed to check FDA permissions:', err)
+      window.electronAPI?.log?.('error', 'ui', 'Failed to check FDA permissions:' + ': ' + String(err))
     } finally {
       setLoading(false)
     }
@@ -36,7 +36,7 @@ export const FullDiskAccessBanner: React.FC<Props> = ({ onPermissionChange, comp
         await window.electronAPI.openPrivacySettings()
       }
     } catch (err) {
-      console.error('Failed to open privacy settings:', err)
+      window.electronAPI?.log?.('error', 'ui', 'Failed to open privacy settings:' + ': ' + String(err))
     }
   }
 

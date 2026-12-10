@@ -36,7 +36,7 @@ export const TimeMachineView: React.FC = () => {
         setTtlStatus(ttlS)
       }
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setLoading(false)
     }

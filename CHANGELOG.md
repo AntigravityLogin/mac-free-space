@@ -2,6 +2,30 @@
 
 Все заметные изменения в проекте MacFreeSpace будут фиксироваться в этом файле согласно правилам [Semantic Versioning](https://semver.org/).
 
+## [0.13.0] - 2026-12-10
+### Безопасность / Исправлено
+- **Полный аудит безопасности и рефакторинг по его итогам**:
+  - `startup.ts`: полностью убраны shell-строки `exec` с интерполяцией пути/label — теперь `execFile` без shell; добавлены `validateStartupPath` (только .plist напрямую в LaunchAgents/LaunchDaemons, строгий charset имени файла) и `isValidLaunchLabel`.
+  - `pathSafety`: prefix-deny для credential-поддеревьев (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gcloud`, `~/Library/Keychains`) — никогда не цели удаления, включая realpath-резолв.
+  - `uninstaller`: `executeUninstall` повторно проверяет `isProtected`/`isProtectedPath`/`isProtectedBundleId` (раньше защищённость проверялась только при построении плана, на стороне рендерера); валидация `.app`-бандла; починен воркер-пул `parallelMap` (порядок результатов + реальный лимит конкурентности).
+  - Убраны последние shell-вызовы: `disk.ts` (пайп `diskutil|plutil` через spawn без shell, `df` через execFile), `dnsManager` (экранирование AppleScript через `appleScriptLiteral`, flush кэша через execFile), `memoryActions` (без `sh -c`), `storageBreakdown` (tmutil через execFile), `permissions` (`open` через execFile).
+  - FDA-детект усилен (`evaluateFullDiskAccess`): одного readable не-TCC пути недостаточно — нужен доступ к TCC.db или минимум к двум защищённым локациям.
+- **Архитектура**:
+  - Реестр сканов вынесен в `services/scanRegistry.ts` (убраны `(global as any).__registerScan` хаки в ipc/scanner); `scan:cancel` валидирует scanId.
+  - Кэш: дедупликация in-flight вычислений (`withCache`), убран спам INFO-лога на каждый hit.
+  - Логгер: асинхронная батч-запись в файл (без `appendFileSync` в главном потоке), ротация с обрезкой неполной строки, flushSync при выходе, пропуск файлового IO в тестах.
+  - Whitelist кэшируется в памяти (раньше файл читался и парсился на каждый проверяемый путь); JSON валидируется (массив строк).
+  - Preload: типизированы uninstaller API и события лога/прогресса (убраны `any`); добавлены недостающие обёртки `cache:*`.
+  - Ошибки рендерера и IPC теперь пишутся в журнал приложения (LogView/файловый аудит) вместо невидимых `console.error`; проглоченные catch-ошибки логируются. Lint: 195 → 90 предупреждений (остались только `any` в catch, baseline задокументирован).
+  - Размер APFS-снимков помечен как оценка (~2,5 ГБ/снимок), убран фейковый путь `/` из категории.
+- **Релиз/гигиена**:
+  - Бинарники `release/*.zip` (192 МБ) удалены из git-индекса (файлы на диске сохранены; артефакты — в GitHub Releases).
+  - `dist`-скрипт больше не зависит от локального `/tmp/dmgbuild-venv`.
+  - Entitlements: удалены дубли ключей и лишнее разрешение network.server.
+  - Исправлена абсолютная `file:///` ссылка в README.
+  - Добавлена иконка приложения `build/icon.icns` (раньше сборщик подставлял дефолтную иконку Electron); `engines.node >=20`; `vitest.config.mts` вместо `.ts` (убрано предупреждение Vite native config loader).
+- **Тесты**: 19 → 41. Новые suite: `startup` (валидация путей/labels, инъекции), `security` (credential-поддеревья, AppleScript-экранирование, FDA-эвристика, дедупликация кэша, parallelMap, scanRegistry).
+
 ## [0.12.1] - 2026-12-10
 ### Добавлено
 - Скрипт `npm start`: сборка (`npm run build`) и запуск приложения через Electron (`electron .`).

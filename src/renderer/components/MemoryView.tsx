@@ -52,7 +52,7 @@ export const MemoryView: React.FC = () => {
         if (procs) setProcesses(procs)
       }
     } catch (e: any) {
-      console.error('[MemoryView] Error fetching data:', e)
+      window.electronAPI?.log?.('error', 'ui', '[MemoryView] Error fetching data:' + ': ' + String(e))
     } finally {
       if (isInitial) setLoading(false)
     }

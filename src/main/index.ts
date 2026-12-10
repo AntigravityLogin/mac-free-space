@@ -81,6 +81,7 @@ async function createWindow() {
       lineNumber: number
       sourceId: string
     }
+    // eslint-disable-next-line no-console -- dev terminal forwarding
     console.log(`[Renderer ${level}]: ${message} (${sourceId}:${lineNumber})`)
   })
 
@@ -175,7 +176,7 @@ async function setupTray() {
 
     tray.on('click', () => focusOrCreateWindow())
   } catch (err) {
-    console.error('[Main] Tray creation error:', err)
+    logger.error('system', '[Main] Tray creation error', err)
   }
 }
 
@@ -223,6 +224,7 @@ if (!gotSingleInstanceLock) {
   })
 
   app.on('before-quit', () => {
+    logger.flushSync()
     if (trayInterval) {
       clearInterval(trayInterval)
       trayInterval = null

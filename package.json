@@ -1,11 +1,14 @@
 {
   "name": "mac-free-space",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "type": "commonjs",
   "description": "Мониторинг дискового пространства и безопасная очистка macOS от мусора",
   "main": "dist-electron/main/index.cjs",
   "author": "Kirill",
   "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "npm run build && electron .",
     "dev": "vite",
@@ -15,7 +18,7 @@
     "lint": "eslint src",
     "test": "vitest run",
     "test:watch": "vitest",
-    "dist": "npm run build && PYTHON_PATH=/tmp/dmgbuild-venv/bin/python3 electron-builder --mac",
+    "dist": "npm run build && electron-builder --mac",
     "dist:dir": "npm run build && electron-builder --mac --dir"
   },
   "build": {
@@ -31,6 +34,7 @@
       "dist-electron/**/*"
     ],
     "mac": {
+      "icon": "build/icon.icns",
       "category": "public.app-category.utilities",
       "hardenedRuntime": true,
       "gatekeeperAssess": false,

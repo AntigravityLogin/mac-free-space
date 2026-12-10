@@ -106,7 +106,8 @@ export async function executeMemoryAction(actionId: string): Promise<MemoryActio
       }
 
       case 'restart_quicklook': {
-        await execFileAsync('sh', ['-c', 'killall quicklookd 2>/dev/null || true; qlmanage -r 2>/dev/null || true'])
+        await execFileAsync('killall', ['quicklookd']).catch(() => {})
+        await execFileAsync('qlmanage', ['-r']).catch(() => {})
         logger.success('memory', 'Службы QuickLook перезапущены (утечки генератора превью сброшены)')
         return { success: true, message: 'Демоны QuickLook перезапущены, утечки превью медиа устранены.' }
       }
@@ -118,7 +119,8 @@ export async function executeMemoryAction(actionId: string): Promise<MemoryActio
       }
 
       case 'flush_dns': {
-        await execFileAsync('sh', ['-c', 'dscacheutil -flushcache; killall -HUP mDNSResponder 2>/dev/null || true'])
+        await execFileAsync('dscacheutil', ['-flushcache'])
+        await execFileAsync('killall', ['-HUP', 'mDNSResponder']).catch(() => {})
         logger.success('memory', 'Кэш DNS и сетевых сокетов успешно сброшен')
         return { success: true, message: 'Кэш DNS и сетевых сокетов сброшен.' }
       }

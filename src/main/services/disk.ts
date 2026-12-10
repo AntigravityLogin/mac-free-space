@@ -1,27 +1,52 @@
 import * as fs from 'fs/promises'
+import { spawn, execFile } from 'child_process'
+import { promisify } from 'util'
 import { DiskInfo, APFSVolumeInfo } from '../../types'
 import { logger } from './logger'
 import { CACHE_KEYS, CACHE_TTL, withCache } from './cache'
 
-async function runShellCommand(command: string): Promise<string> {
-  // For commands with pipes, use execFile with shell but validated command
-  const { exec } = await import('child_process')
-  const { promisify } = await import('util')
-  const execAsync = promisify(exec)
-  const { stdout } = await execAsync(command)
+/**
+ * Run `cmd1 args1 | cmd2 args2` without a shell: spawn both processes and
+ * pipe stdout→stdin. Only ever called with static, hardcoded commands.
+ */
+function runPipedCommand(cmd1: string, args1: string[], cmd2: string, args2: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const p1 = spawn(cmd1, args1)
+    const p2 = spawn(cmd2, args2)
+    let out = ''
+    p2.stdout.on('data', (d) => { out += d })
+    p2.stderr.on('data', () => {})
+    p1.stdout.pipe(p2.stdin)
+    p1.on('error', reject)
+    p2.on('error', reject)
+    p2.on('close', (code) => {
+      if (code === 0) resolve(out)
+      else reject(new Error(`${cmd2} exited with code ${code}`))
+    })
+  })
+}
+
+async function runPlutilJson(args: string[]): Promise<string> {
+  return runPipedCommand(args[0], args.slice(1), 'plutil', ['-convert', 'json', '-o', '-', '-'])
+}
+
+const execFileAsync = promisify(execFile)
+
+async function runSimpleCommand(cmd: string, args: string[]): Promise<string> {
+  const { stdout } = await execFileAsync(cmd, args)
   return stdout
 }
 
 async function getDiskUsageInternal(): Promise<DiskInfo> {
   // 1. Try native APFS discovery via diskutil & plutil
   try {
-    const infoJson = await runShellCommand('diskutil info -plist / | plutil -convert json -o - -')
+    const infoJson = await runPlutilJson(['diskutil', 'info', '-plist', '/'])
     const rootInfo = JSON.parse(infoJson)
 
     if (rootInfo.FilesystemType?.toLowerCase() === 'apfs' || rootInfo.FilesystemName?.toLowerCase() === 'apfs') {
       const containerRef = rootInfo.APFSContainerReference || rootInfo.ParentWholeDisk
 
-      const apfsJson = await runShellCommand('diskutil apfs list -plist | plutil -convert json -o - -')
+      const apfsJson = await runPlutilJson(['diskutil', 'apfs', 'list', '-plist'])
       const apfsData = JSON.parse(apfsJson)
 
       const containers: any[] = apfsData.Containers || []
@@ -123,7 +148,7 @@ async function getDiskUsageInternal(): Promise<DiskInfo> {
     const availableBytes = stats.bsize * stats.bavail
     const usedBytes = totalBytes - freeBytes
 
-    const stdout = await runShellCommand('df -k /')
+    const stdout = await runSimpleCommand('df', ['-k', '/'])
     const lines = stdout.trim().split('\n')
     let filesystem = 'Macintosh HD'
 

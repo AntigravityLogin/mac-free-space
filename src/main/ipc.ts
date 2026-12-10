@@ -23,7 +23,9 @@ import { listLocalSnapshots, deleteLocalSnapshot, flushDNS, revealInFinder, open
 import { checkFullDiskAccess, openFullDiskAccessSettings } from './services/permissions'
 import { logger } from './services/logger'
 import { scanCache, invalidateScanCaches, invalidateDiskCaches } from './services/cache'
-import { scanInstalledAppsWithDetails, createUninstallPlan, executeUninstall, executeBatchUninstall, AppInstallInfo, UninstallPlan } from './services/uninstaller'
+import { cancelRegisteredScan } from './services/scanRegistry'
+import { scanInstalledAppsWithDetails, createUninstallPlan, executeUninstall, executeBatchUninstall } from './services/uninstaller'
+import { AppInstallInfo, UninstallPlan } from '../types'
 
 let handlersRegistered = false
 
@@ -63,7 +65,7 @@ export function registerIpcHandlers(): void {
     try {
       return await getDataVolumeSummary()
     } catch (err) {
-      console.error('[IPC] dataAnalyzer:getSummary error:', err)
+      logger.error('system', '[IPC] dataAnalyzer:getSummary error:', err)
       return null
     }
   })
@@ -72,7 +74,7 @@ export function registerIpcHandlers(): void {
     try {
       return await scanDataFolder(targetPath)
     } catch (err) {
-      console.error('[IPC] dataAnalyzer:scanFolder error:', err)
+      logger.error('system', '[IPC] dataAnalyzer:scanFolder error:', err)
       return null
     }
   })
@@ -82,7 +84,7 @@ export function registerIpcHandlers(): void {
     try {
       return await calculateStorageBreakdown()
     } catch (err) {
-      console.error('[IPC] storage:getBreakdown error:', err)
+      logger.error('system', '[IPC] storage:getBreakdown error:', err)
       return null
     }
   })
@@ -92,7 +94,7 @@ export function registerIpcHandlers(): void {
     try {
       return await purgeMemory()
     } catch (err) {
-      console.error('[IPC] system:purgeRAM error:', err)
+      logger.error('system', '[IPC] system:purgeRAM error:', err)
       return { freedBytes: 0, beforeUsedBytes: 0, afterUsedBytes: 0, beforePercentage: 0, afterPercentage: 0 }
     }
   })
@@ -102,7 +104,7 @@ export function registerIpcHandlers(): void {
     try {
       return await getDetailedMemoryInfo()
     } catch (err) {
-      console.error('[IPC] memory:getDetailedInfo error:', err)
+      logger.error('system', '[IPC] memory:getDetailedInfo error:', err)
       return null
     }
   })
@@ -111,7 +113,7 @@ export function registerIpcHandlers(): void {
     try {
       return await getProcessesMemory()
     } catch (err) {
-      console.error('[IPC] memory:getProcesses error:', err)
+      logger.error('system', '[IPC] memory:getProcesses error:', err)
       return []
     }
   })
@@ -154,6 +156,7 @@ export function registerIpcHandlers(): void {
     try {
       return await getCurrentDnsStatus()
     } catch (err) {
+      logger.warn('dns', 'getCurrentDnsStatus failed, returning defaults', err)
       return { activeInterface: 'Wi-Fi', currentServers: [], isCustom: false }
     }
   })
@@ -183,6 +186,7 @@ export function registerIpcHandlers(): void {
     try {
       return await getCurrentTtl()
     } catch (err) {
+      logger.warn('dns', 'getCurrentTtl failed, returning defaults', err)
       return { ttl: 64, hopLimit: 64, isCustom: false }
     }
   })
@@ -201,7 +205,7 @@ export function registerIpcHandlers(): void {
     try {
       return await getDiskUsage()
     } catch (err) {
-      console.error('[IPC] disk:getUsage error:', err)
+      logger.error('system', '[IPC] disk:getUsage error:', err)
       return {
         mount: '/',
         filesystem: 'Macintosh HD',
@@ -218,7 +222,7 @@ export function registerIpcHandlers(): void {
     try {
       return getSystemMetrics()
     } catch (err) {
-      console.error('[IPC] metrics:get error:', err)
+      logger.error('system', '[IPC] metrics:get error:', err)
       return null
     }
   })
@@ -236,7 +240,7 @@ export function registerIpcHandlers(): void {
     try {
       return await scanSimilarPhotos(searchDir, maxDistance)
     } catch (err) {
-      console.error('[IPC] photos:scanSimilar error:', err)
+      logger.error('system', '[IPC] photos:scanSimilar error:', err)
       return []
     }
   })
@@ -246,7 +250,7 @@ export function registerIpcHandlers(): void {
     try {
       return await scanDownloadsFolder()
     } catch (err) {
-      console.error('[IPC] downloads:scan error:', err)
+      logger.error('system', '[IPC] downloads:scan error:', err)
       return []
     }
   })
@@ -256,7 +260,7 @@ export function registerIpcHandlers(): void {
     try {
       return await scanBrowserCaches()
     } catch (err) {
-      console.error('[IPC] browsers:scan error:', err)
+      logger.error('system', '[IPC] browsers:scan error:', err)
       return []
     }
   })
@@ -266,7 +270,7 @@ export function registerIpcHandlers(): void {
     try {
       return await scanMessengerCaches()
     } catch (err) {
-      console.error('[IPC] messengers:scan error:', err)
+      logger.error('system', '[IPC] messengers:scan error:', err)
       return []
     }
   })
@@ -276,7 +280,7 @@ export function registerIpcHandlers(): void {
     try {
       return await scanInstalledApplications()
     } catch (err) {
-      console.error('[IPC] apps:scan error:', err)
+      logger.error('system', '[IPC] apps:scan error:', err)
       return []
     }
   })
@@ -286,7 +290,7 @@ export function registerIpcHandlers(): void {
     try {
       return await scanInstalledAppsWithDetails()
     } catch (err) {
-      console.error('[IPC] uninstaller:scanApps error:', err)
+      logger.error('system', '[IPC] uninstaller:scanApps error:', err)
       return []
     }
   })
@@ -295,7 +299,7 @@ export function registerIpcHandlers(): void {
     try {
       return await createUninstallPlan(appInfo, includeProtected)
     } catch (err: any) {
-      console.error('[IPC] uninstaller:createPlan error:', err)
+      logger.error('system', '[IPC] uninstaller:createPlan error:', err)
       return { itemsToRemove: [], totalFreedBytes: 0, warnings: [err.message], requiresAdmin: false }
     }
   })
@@ -307,7 +311,7 @@ export function registerIpcHandlers(): void {
     try {
       return await executeUninstall(plan, permanent === true)
     } catch (err: any) {
-      console.error('[IPC] uninstaller:execute error:', err)
+      logger.error('system', '[IPC] uninstaller:execute error:', err)
       return { freedBytes: 0, deletedPaths: [], failedPaths: [{ path: '', error: err.message }], appName: '', bundleId: '' }
     }
   })
@@ -319,7 +323,7 @@ export function registerIpcHandlers(): void {
     try {
       return await executeBatchUninstall(plans, permanent === true)
     } catch (err: any) {
-      console.error('[IPC] uninstaller:executeBatch error:', err)
+      logger.error('system', '[IPC] uninstaller:executeBatch error:', err)
       return []
     }
   })
@@ -329,7 +333,7 @@ export function registerIpcHandlers(): void {
     try {
       return await scanOrphanedItems()
     } catch (err) {
-      console.error('[IPC] orphaned:scan error:', err)
+      logger.error('system', '[IPC] orphaned:scan error:', err)
       return []
     }
   })
@@ -339,7 +343,7 @@ export function registerIpcHandlers(): void {
     try {
       return await scanMobileSyncBackups()
     } catch (err) {
-      console.error('[IPC] mobileSync:scan error:', err)
+      logger.error('system', '[IPC] mobileSync:scan error:', err)
       return []
     }
   })
@@ -349,7 +353,7 @@ export function registerIpcHandlers(): void {
     try {
       return await scanStartupItems()
     } catch (err) {
-      console.error('[IPC] startup:scan error:', err)
+      logger.error('system', '[IPC] startup:scan error:', err)
       return []
     }
   })
@@ -359,7 +363,7 @@ export function registerIpcHandlers(): void {
     try {
       return await toggleStartupItem(itemPath)
     } catch (err: any) {
-      console.error('[IPC] startup:toggle error:', err)
+      logger.error('system', '[IPC] startup:toggle error:', err)
       return { success: false, error: err.message }
     }
   })
@@ -369,7 +373,7 @@ export function registerIpcHandlers(): void {
     try {
       return await stopStartupItem(itemPath, label)
     } catch (err: any) {
-      console.error('[IPC] startup:stop error:', err)
+      logger.error('system', '[IPC] startup:stop error:', err)
       return { success: false, error: err.message }
     }
   })
@@ -379,7 +383,7 @@ export function registerIpcHandlers(): void {
     try {
       return await startStartupItem(itemPath)
     } catch (err: any) {
-      console.error('[IPC] startup:start error:', err)
+      logger.error('system', '[IPC] startup:start error:', err)
       return { success: false, error: err.message }
     }
   })
@@ -389,6 +393,7 @@ export function registerIpcHandlers(): void {
     try {
       return await getWhitelist()
     } catch (err) {
+      logger.warn('whitelist', 'getWhitelist failed', err)
       return []
     }
   })
@@ -398,6 +403,7 @@ export function registerIpcHandlers(): void {
     try {
       return await addToWhitelist(targetPath)
     } catch (err) {
+      logger.warn('whitelist', 'addToWhitelist failed', err)
       return []
     }
   })
@@ -407,6 +413,7 @@ export function registerIpcHandlers(): void {
     try {
       return await removeFromWhitelist(targetPath)
     } catch (err) {
+      logger.warn('whitelist', 'removeFromWhitelist failed', err)
       return []
     }
   })
@@ -416,7 +423,7 @@ export function registerIpcHandlers(): void {
     try {
       return await scanSmartCleanItems()
     } catch (err) {
-      console.error('[IPC] cleaner:scanSmart error:', err)
+      logger.error('system', '[IPC] cleaner:scanSmart error:', err)
       return []
     }
   })
@@ -428,7 +435,7 @@ export function registerIpcHandlers(): void {
     try {
       return await cleanItems(paths, permanent === true)
     } catch (err: any) {
-      console.error('[IPC] cleaner:clean error:', err)
+      logger.error('system', '[IPC] cleaner:clean error:', err)
       return { freedBytes: 0, deletedPaths: [], failedPaths: [{ path: '', error: err.message }] }
     }
   })
@@ -438,7 +445,7 @@ export function registerIpcHandlers(): void {
     try {
       return await scanDevCleanItems()
     } catch (err) {
-      console.error('[IPC] dev:scan error:', err)
+      logger.error('system', '[IPC] dev:scan error:', err)
       return []
     }
   })
@@ -448,7 +455,7 @@ export function registerIpcHandlers(): void {
     try {
       return await scanLargeFiles(scanDir, minSizeBytes)
     } catch (err) {
-      console.error('[IPC] largeFiles:scan error:', err)
+      logger.error('system', '[IPC] largeFiles:scan error:', err)
       return []
     }
   })
@@ -458,7 +465,7 @@ export function registerIpcHandlers(): void {
     try {
       return await findDuplicateFiles(searchDir, minSizeBytes)
     } catch (err) {
-      console.error('[IPC] duplicates:scan error:', err)
+      logger.error('system', '[IPC] duplicates:scan error:', err)
       return []
     }
   })
@@ -468,7 +475,7 @@ export function registerIpcHandlers(): void {
     try {
       return await listLocalSnapshots()
     } catch (err) {
-      console.error('[IPC] system:listSnapshots error:', err)
+      logger.error('system', '[IPC] system:listSnapshots error:', err)
       return []
     }
   })
@@ -496,7 +503,7 @@ export function registerIpcHandlers(): void {
     try {
       revealInFinder(filePath)
     } catch (err) {
-      console.error('[IPC] system:revealInFinder error:', err)
+      logger.error('system', '[IPC] system:revealInFinder error:', err)
     }
   })
 
@@ -504,7 +511,7 @@ export function registerIpcHandlers(): void {
     try {
       return await openDirectoryPicker()
     } catch (err) {
-      console.error('[IPC] system:selectDirectory error:', err)
+      logger.error('system', '[IPC] system:selectDirectory error:', err)
       return null
     }
   })
@@ -514,7 +521,7 @@ export function registerIpcHandlers(): void {
     try {
       return await checkFullDiskAccess()
     } catch (err: any) {
-      console.error('[IPC] permissions:check error:', err)
+      logger.error('system', '[IPC] permissions:check error:', err)
       return {
         hasFullDiskAccess: false,
         testedPaths: [],
@@ -527,7 +534,7 @@ export function registerIpcHandlers(): void {
     try {
       return await openFullDiskAccessSettings()
     } catch (err: any) {
-      console.error('[IPC] permissions:openSettings error:', err)
+      logger.error('system', '[IPC] permissions:openSettings error:', err)
       return { success: false, message: err.message }
     }
   })
@@ -547,29 +554,15 @@ export function registerIpcHandlers(): void {
     return { success: true }
   })
 
-  // Scan progress & cancellation
-  const activeScans = new Map<string, AbortController>()
-
+  // Scan progress & cancellation (registry lives in services/scanRegistry.ts;
+  // the renderer learns scanId from 'scan:progress' events)
   ipcMain.handle('scan:cancel', (_, scanId: string) => {
-    const controller = activeScans.get(scanId)
-    if (controller) {
-      controller.abort()
-      activeScans.delete(scanId)
-      return { success: true, message: 'Scan cancelled' }
+    if (!isNonEmptyString(scanId)) {
+      return { success: false, message: 'Некорректный scanId' }
     }
-    return { success: false, message: 'Scan not found' }
+    return cancelRegisteredScan(scanId)
+      ? { success: true, message: 'Scan cancelled' }
+      : { success: false, message: 'Scan not found' }
   })
-
-  // Helper to register a scan with cancellation support
-  function registerScan(scanId: string, controller: AbortController): void {
-    activeScans.set(scanId, controller)
-    controller.signal.addEventListener('abort', () => {
-      activeScans.delete(scanId)
-    })
-  }
-
-  // Export for use in services
-  ;(global as any).__registerScan = registerScan
-  ;(global as any).__getActiveScan = (scanId: string) => activeScans.get(scanId)
 }
 

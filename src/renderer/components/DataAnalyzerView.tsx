@@ -67,7 +67,7 @@ export const DataAnalyzerView: React.FC = () => {
         setCurrentPath(res.currentPath)
       }
     } catch (err) {
-      console.error('Ошибка анализа Data:', err)
+      window.electronAPI?.log?.('error', 'ui', 'Ошибка анализа Data:' + ': ' + String(err))
     } finally {
       setLoading(false)
     }
@@ -102,7 +102,7 @@ export const DataAnalyzerView: React.FC = () => {
       setDeletingItem(null)
       await loadData(currentPath)
     } catch (e: any) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setDeletingLoading(false)
     }

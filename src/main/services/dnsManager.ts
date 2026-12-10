@@ -2,16 +2,12 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { DnsProfile, DnsStatus, TtlProfile, TtlStatus } from '../../types'
 import { logger } from './logger'
+import { appleScriptLiteral } from './pathSafety'
 
 const execFileAsync = promisify(execFile)
 
-// Helper for commands that need shell (pipes, etc.) - only for trusted static commands
-async function runShellCommand(command: string): Promise<string> {
-  const { exec } = await import('child_process')
-  const { promisify } = await import('util')
-  const execAsync = promisify(exec)
-  const { stdout } = await execAsync(command)
-  return stdout
+async function flushDnsCache(): Promise<void> {
+  await execFileAsync('dscacheutil', ['-flushcache']).catch(() => {})
 }
 
 // Helper to extract stdout from execFileAsync result
@@ -251,7 +247,7 @@ export async function applyDnsProfile(profileId: string | null): Promise<{ succe
     if (!profileId || profileId === 'dhcp') {
       // Clear custom DNS -> set to Empty (DHCP / Router default)
       await execFileAsync('networksetup', ['-setdnsservers', iface, 'Empty'])
-      await runShellCommand('dscacheutil -flushcache || true')
+      await flushDnsCache()
       const msg = `DNS сброшен на значения по умолчанию (DHCP) для ${iface}.`
       logger.success('dns', msg)
       return { success: true, message: msg }
@@ -266,7 +262,7 @@ export async function applyDnsProfile(profileId: string | null): Promise<{ succe
 
     const servers = [profile.primaryIpv4, profile.secondaryIpv4].filter((s): s is string => Boolean(s))
     await execFileAsync('networksetup', ['-setdnsservers', iface, ...servers])
-    await runShellCommand('dscacheutil -flushcache || true')
+    await flushDnsCache()
 
     const msg = `Установлен DNS "${profile.name}" (${profile.primaryIpv4}) на ${iface}!`
     logger.success('dns', msg, { profile: profile.name, servers: [profile.primaryIpv4, profile.secondaryIpv4] })
@@ -285,10 +281,13 @@ export async function applyDnsProfile(profileId: string | null): Promise<{ succe
 }
 
 // Запрос прав администратора macOS через osascript — sysctl -w требует root.
+// Both interpolations go through appleScriptLiteral (quote/backslash/control escaping).
+export function buildAdminScript(cmd: string, prompt: string): string {
+  return `do shell script ${appleScriptLiteral(cmd)} with prompt ${appleScriptLiteral(prompt)} with administrator privileges`
+}
+
 async function runWithAdmin(cmd: string, prompt: string): Promise<string> {
-  const script = `do shell script "${cmd}" with prompt "${prompt}" with administrator privileges`
-  // Use execFileAsync with osascript to avoid shell injection
-  const { stdout } = await execFileAsync('osascript', ['-e', script])
+  const { stdout } = await execFileAsync('osascript', ['-e', buildAdminScript(cmd, prompt)])
   return stdout
 }
 

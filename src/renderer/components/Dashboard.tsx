@@ -44,7 +44,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         setError('Мост Electron API не инициализирован.')
       }
     } catch (e: any) {
-      console.error('[Dashboard] Error fetching stats:', e)
+      window.electronAPI?.log?.('error', 'ui', '[Dashboard] Error fetching stats:' + ': ' + String(e))
       setError(e.message || 'Ошибка получения информации о системе')
     } finally {
       setLoading(false)
@@ -67,6 +67,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         setMetrics(updated)
       }
     } catch (e: any) {
+      window.electronAPI?.log?.('error', 'ui', 'RAM purge failed: ' + String(e))
       setRamPurgeMessage('Ошибка очистки ОЗУ')
       setTimeout(() => setRamPurgeMessage(null), 4000)
     } finally {

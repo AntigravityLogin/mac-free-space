@@ -22,32 +22,54 @@ function getWhitelistFilePath(): string {
   }
 }
 
-export async function getWhitelist(): Promise<string[]> {
+// In-memory copy, refreshed from disk at most once per second and on every
+// mutation. isPathWhitelisted() runs per-path in cleanup loops, so reading
+// and JSON-parsing the file for every item was wasteful.
+let cachedList: string[] | null = null
+let cachedAt = 0
+const CACHE_TTL_MS = 1000
+
+async function loadWhitelistFromDisk(): Promise<string[]> {
   const filePath = getWhitelistFilePath()
   try {
     const data = await fs.readFile(filePath, 'utf8')
-    return JSON.parse(data)
+    const parsed = JSON.parse(data)
+    return Array.isArray(parsed) ? parsed.filter((p) => typeof p === 'string') : []
   } catch {
     return []
   }
+}
+
+async function persistWhitelist(list: string[]): Promise<void> {
+  const filePath = getWhitelistFilePath()
+  await fs.writeFile(filePath, JSON.stringify(list, null, 2), 'utf8')
+  cachedList = [...list]
+  cachedAt = Date.now()
+}
+
+export async function getWhitelist(): Promise<string[]> {
+  if (cachedList && Date.now() - cachedAt < CACHE_TTL_MS) {
+    return [...cachedList]
+  }
+  cachedList = await loadWhitelistFromDisk()
+  cachedAt = Date.now()
+  return [...cachedList]
 }
 
 export async function addToWhitelist(targetPath: string): Promise<string[]> {
   const list = await getWhitelist()
   if (!list.includes(targetPath)) {
     list.push(targetPath)
-    const filePath = getWhitelistFilePath()
-    await fs.writeFile(filePath, JSON.stringify(list, null, 2), 'utf8')
+    await persistWhitelist(list)
     logger.success('whitelist', `Путь добавлен в белый список: ${targetPath}`)
   }
   return list
 }
 
 export async function removeFromWhitelist(targetPath: string): Promise<string[]> {
-  let list = await getWhitelist()
-  list = list.filter(p => p !== targetPath)
-  const filePath = getWhitelistFilePath()
-  await fs.writeFile(filePath, JSON.stringify(list, null, 2), 'utf8')
+  const current = await getWhitelist()
+  const list = current.filter(p => p !== targetPath)
+  await persistWhitelist(list)
   logger.info('whitelist', `Путь удален из белого списка: ${targetPath}`)
   return list
 }

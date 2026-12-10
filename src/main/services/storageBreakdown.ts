@@ -1,7 +1,7 @@
 import * as fs from 'fs/promises'
 import * as path from 'path'
 import * as os from 'os'
-import { exec } from 'child_process'
+import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { StorageBreakdown, StorageCategoryItem } from '../../types'
 import { getDiskUsage } from './disk'
@@ -9,7 +9,7 @@ import { getDirectorySize } from './cleaner'
 import { logger } from './logger'
 import { CACHE_KEYS, CACHE_TTL, withCache } from './cache'
 
-const execAsync = promisify(exec)
+const execFileAsync = promisify(execFile)
 
 async function safeDirSize(dirPath: string, maxDepth = 2): Promise<number> {
   try {
@@ -129,7 +129,7 @@ async function calculateStorageBreakdownInternal(): Promise<StorageBreakdown> {
     // Local APFS snapshots
     (async () => {
       try {
-        const { stdout } = await execAsync('tmutil listlocalsnapshots /')
+        const { stdout } = await execFileAsync('tmutil', ['listlocalsnapshots', '/'])
         const lines = stdout.split('\n').filter(l => l.includes('com.apple.TimeMachine'))
         return lines.length
       } catch {
@@ -148,7 +148,8 @@ async function calculateStorageBreakdownInternal(): Promise<StorageBreakdown> {
   const updateBytes = disk.updateBytes || 0
   const otherVolumesBytes = prebootBytes + recoveryBytes + updateBytes
 
-  // Estimate APFS snapshots size
+  // APFS snapshot sizes are not exposed by tmutil; this is a rough estimate
+  // (~2.5 GB/snapshot) and is labelled as an estimate in the UI category below.
   const snapshotsEstimatedBytes = snapshotsCount * 2.5 * 1024 * 1024 * 1024
 
   const categories: StorageCategoryItem[] = []
@@ -202,13 +203,13 @@ async function calculateStorageBreakdownInternal(): Promise<StorageBreakdown> {
   if (snapshotsCount > 0) {
     categories.push({
       id: 'snapshots',
-      name: `Локальные APFS снимки (${snapshotsCount} шт.)`,
-      description: 'Скрытые локальные резервные копии Time Machine на основном APFS диске.',
+      name: `Локальные APFS снимки (${snapshotsCount} шт., размер — оценка)`,
+      description: 'Скрытые локальные резервные копии Time Machine. macOS не отдаёт их размер; показана оценка ~2,5 ГБ на снимок.',
       sizeBytes: snapshotsEstimatedBytes,
       percentageOfUsed: Math.min(100, Math.round((snapshotsEstimatedBytes / totalUsed) * 100)),
       riskLevel: 'safe',
       canClean: true,
-      paths: ['/'],
+      paths: [],
       tabTarget: 'system',
       iconName: 'Clock'
     })

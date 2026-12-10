@@ -13,6 +13,8 @@ interface CacheEntry<T> {
 
 class ScanCache {
   private cache = new Map<string, CacheEntry<any>>()
+  /** Promises for computations currently in flight — concurrent callers share one run. */
+  private inFlight = new Map<string, Promise<unknown>>()
   private defaultTTL = 30000 // 30 seconds default
 
   /**
@@ -29,7 +31,6 @@ class ScanCache {
       return null
     }
 
-    logger.info('cache', `Cache hit for key: ${key} (age: ${now - entry.timestamp}ms)`)
     return entry.data as T
   }
 
@@ -98,6 +99,18 @@ class ScanCache {
   setDefaultTTL(ttl: number): void {
     this.defaultTTL = ttl
   }
+
+  getInFlight<T>(key: string): Promise<T> | undefined {
+    return this.inFlight.get(key) as Promise<T> | undefined
+  }
+
+  setInFlight(key: string, promise: Promise<unknown>): void {
+    this.inFlight.set(key, promise)
+  }
+
+  clearInFlight(key: string): void {
+    this.inFlight.delete(key)
+  }
 }
 
 // Singleton instance
@@ -138,7 +151,9 @@ export const CACHE_TTL = {
 } as const
 
 /**
- * Wrapper function to add caching to any async function
+ * Wrapper function to add caching to any async function.
+ * Concurrent calls for the same key share a single in-flight computation
+ * (previously every parallel caller re-ran heavy du/diskutil scans).
  */
 export async function withCache<T>(
   key: string,
@@ -150,9 +165,20 @@ export async function withCache<T>(
     return cached
   }
 
-  const result = await fn()
-  scanCache.set(key, result, ttl)
-  return result
+  const pending = scanCache.getInFlight<T>(key)
+  if (pending) return pending
+
+  const promise = (async () => {
+    try {
+      const result = await fn()
+      scanCache.set(key, result, ttl)
+      return result
+    } finally {
+      scanCache.clearInFlight(key)
+    }
+  })()
+  scanCache.setInFlight(key, promise)
+  return promise
 }
 
 /**

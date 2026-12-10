@@ -25,7 +25,7 @@ export const DuplicatesView: React.FC = () => {
         autoSelectDuplicates(data)
       }
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setLoading(false)
     }
@@ -83,7 +83,7 @@ export const DuplicatesView: React.FC = () => {
       setShowConfirm(false)
       await scan()
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setCleaning(false)
     }

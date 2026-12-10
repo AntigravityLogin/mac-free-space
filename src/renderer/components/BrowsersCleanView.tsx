@@ -25,7 +25,7 @@ export const BrowsersCleanView: React.FC = () => {
         setSelectedPaths(new Set(allPaths))
       }
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setLoading(false)
     }
@@ -80,7 +80,7 @@ export const BrowsersCleanView: React.FC = () => {
       setShowConfirm(false)
       await scan()
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setDeleting(false)
     }

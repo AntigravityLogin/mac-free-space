@@ -22,7 +22,7 @@ export const SimilarPhotosView: React.FC = () => {
         setGroups(data)
       }
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setLoading(false)
     }
@@ -39,7 +39,7 @@ export const SimilarPhotosView: React.FC = () => {
         setCustomDir(selected)
       }
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     }
   }
 
@@ -96,7 +96,7 @@ export const SimilarPhotosView: React.FC = () => {
       setShowConfirm(false)
       await scan()
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setDeleting(false)
     }

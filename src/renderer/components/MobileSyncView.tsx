@@ -22,7 +22,7 @@ export const MobileSyncView: React.FC = () => {
         setSelectedIds(new Set())
       }
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setLoading(false)
     }
@@ -51,7 +51,7 @@ export const MobileSyncView: React.FC = () => {
       setShowConfirm(false)
       await scan()
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setDeleting(false)
     }

@@ -18,6 +18,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    // eslint-disable-next-line no-console -- React error boundary convention
     console.error('[ErrorBoundary]', error, info.componentStack)
     try {
       window.electronAPI?.log('error', 'ui', `Render error: ${error.message}`)

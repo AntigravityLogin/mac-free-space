@@ -26,7 +26,7 @@ export const LargeFilesView: React.FC = () => {
         setSelectedPaths(new Set())
       }
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setLoading(false)
     }
@@ -76,7 +76,7 @@ export const LargeFilesView: React.FC = () => {
       setShowConfirm(false)
       await scan()
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setCleaning(false)
     }

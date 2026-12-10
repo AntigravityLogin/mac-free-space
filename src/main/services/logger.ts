@@ -10,7 +10,8 @@ class LoggerService {
   private logs: LogEntry[] = []
   private readonly maxLogs = 5000
   private logFilePath: string | null = null
-  private writesSinceSizeCheck = 0
+  private pendingLines: string[] = []
+  private flushTimer: ReturnType<typeof setTimeout> | null = null
 
   private getLogFilePath(): string | null {
     if (this.logFilePath) return this.logFilePath
@@ -31,26 +32,52 @@ class LoggerService {
     }
   }
 
+  /** Queue a line for async batched append (never blocks the main thread). */
   private persist(entry: LogEntry): void {
+    // Skip file IO under tests to avoid writing to the real userData dir.
+    if (process.env.VITEST || process.env.NODE_ENV === 'test') return
     try {
-      const file = this.getLogFilePath()
-      if (!file) return
       const line = `${new Date(entry.timestamp).toISOString()} [${entry.level.toUpperCase()}] [${entry.category}] ${entry.message}${entry.details !== undefined ? ' ' + JSON.stringify(entry.details) : ''}\n`
-      fs.appendFileSync(file, line, 'utf8')
-      this.writesSinceSizeCheck++
-      if (this.writesSinceSizeCheck >= 100) {
-        this.writesSinceSizeCheck = 0
-        try {
-          if (fs.statSync(file).size > MAX_LOG_FILE_BYTES) {
-            const content = fs.readFileSync(file, 'utf8')
-            fs.writeFileSync(file, content.slice(-MAX_LOG_FILE_BYTES / 2), 'utf8')
-          }
-        } catch {
-          // ignore rotation errors
-        }
+      this.pendingLines.push(line)
+      if (!this.flushTimer) {
+        this.flushTimer = setTimeout(() => void this.flush(), 250)
+        this.flushTimer.unref?.()
       }
     } catch {
       // File logging is best-effort; in-memory log remains the source of truth for UI.
+    }
+  }
+
+  private async flush(): Promise<void> {
+    this.flushTimer = null
+    const lines = this.pendingLines.splice(0, this.pendingLines.length)
+    if (lines.length === 0) return
+    try {
+      const file = this.getLogFilePath()
+      if (!file) return
+      await fs.promises.appendFile(file, lines.join(''), 'utf8')
+      const stat = await fs.promises.stat(file).catch(() => null)
+      if (stat && stat.size > MAX_LOG_FILE_BYTES) {
+        const content = await fs.promises.readFile(file, 'utf8')
+        const tail = content.slice(-Math.floor(MAX_LOG_FILE_BYTES / 2))
+        // Drop the partial first line left by slicing mid-record.
+        const nl = tail.indexOf('\n')
+        await fs.promises.writeFile(file, nl >= 0 ? tail.slice(nl + 1) : tail, 'utf8')
+      }
+    } catch {
+      // ignore: file logging is best-effort
+    }
+  }
+
+  /** Flush pending lines synchronously-best-effort on shutdown. */
+  public flushSync(): void {
+    if (this.pendingLines.length === 0) return
+    try {
+      const file = this.getLogFilePath()
+      if (!file) return
+      fs.appendFileSync(file, this.pendingLines.splice(0).join(''), 'utf8')
+    } catch {
+      // ignore
     }
   }
 
@@ -89,10 +116,13 @@ class LoggerService {
     const timeStr = new Date(entry.timestamp).toLocaleTimeString()
     const prefix = `[${timeStr}] [${level.toUpperCase()}] [${category}]`
     if (level === 'error') {
+      // eslint-disable-next-line no-console -- terminal mirror of the structured log
       console.error(prefix, message, sanitizedDetails !== undefined ? sanitizedDetails : '')
     } else if (level === 'warn') {
+      // eslint-disable-next-line no-console -- terminal mirror of the structured log
       console.warn(prefix, message, sanitizedDetails !== undefined ? sanitizedDetails : '')
     } else {
+      // eslint-disable-next-line no-console -- terminal mirror of the structured log
       console.log(prefix, message, sanitizedDetails !== undefined ? sanitizedDetails : '')
     }
 

@@ -2,60 +2,35 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <!-- Allow unsigned executable memory (needed for JIT/V8) -->
-    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
-    <true/>
-
-    <!-- Allow JIT (needed for V8/JS engine) -->
+    <!-- JIT / V8 and unsigned native code inside Electron -->
     <key>com.apple.security.cs.allow-jit</key>
     <true/>
-
-    <!-- Allow DYLD environment variables -->
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
     <key>com.apple.security.cs.allow-dyld-environment-variables</key>
     <true/>
-
-    <!-- Disable library validation (allows loading unsigned libraries) -->
     <key>com.apple.security.cs.disable-library-validation</key>
     <true/>
 
-    <!-- Network client access (for DNS, network requests) -->
+    <!-- Outbound network (update checks, DNS tooling) -->
     <key>com.apple.security.network.client</key>
     <true/>
 
-    <!-- Network server access (if needed for local services) -->
-    <key>com.apple.security.network.server</key>
-    <true/>
-
-    <!-- File access: user selected files -->
+    <!-- User-selected and commonly scanned folders -->
     <key>com.apple.security.files.user-selected.read-write</key>
     <true/>
-
-    <!-- File access: downloads folder -->
     <key>com.apple.security.files.downloads.read-write</key>
     <true/>
-
-    <!-- File access: documents folder -->
     <key>com.apple.security.files.documents.read-write</key>
     <true/>
-
-    <!-- File access: removable volumes -->
     <key>com.apple.security.files.removable-volumes.read-write</key>
     <true/>
 
-    <!-- Allow execution of child processes (for system commands like du, tmutil, launchctl, etc.) -->
-    <key>com.apple.security.cs.allow-dyld-environment-variables</key>
-    <true/>
-
-    <!-- Allow Apple Events for Finder integration -->
+    <!-- osascript / Finder integration -->
     <key>com.apple.security.automation.apple-events</key>
     <true/>
 
-    <!-- Allow debug/tracing (for development) -->
     <key>com.apple.security.get-task-allow</key>
     <false/>
-
-    <!-- Allow unsigned code execution (for Node.js/electron internals) -->
-    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
-    <true/>
 </dict>
 </plist>

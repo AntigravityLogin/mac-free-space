@@ -25,7 +25,7 @@ export const OrphanedCleanView: React.FC = () => {
         setSelectedIds(new Set(data.map((i: OrphanedItem) => i.id)))
       }
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setLoading(false)
     }
@@ -70,7 +70,7 @@ export const OrphanedCleanView: React.FC = () => {
       })
       setSuccessMessage(`"${item.name}" добавлен в белый список и защищён от очистки.`)
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     }
   }
 
@@ -98,7 +98,7 @@ export const OrphanedCleanView: React.FC = () => {
       setShowConfirm(false)
       await scan()
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setDeleting(false)
     }

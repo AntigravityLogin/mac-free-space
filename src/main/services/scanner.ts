@@ -2,6 +2,7 @@ import * as fs from 'fs/promises'
 import * as path from 'path'
 import { execFile } from 'child_process'
 import { BrowserWindow } from 'electron'
+import { registerScan } from './scanRegistry'
 
 const execFileAsync = (file: string, args: string[], options: { timeout?: number }) =>
   new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
@@ -145,15 +146,7 @@ export class DirectoryScanner {
       ? AbortSignal.any([signal, controller.signal])
       : controller.signal
 
-    // Register scan for cancellation support
-    try {
-      const registerScan = (global as any).__registerScan
-      if (registerScan) {
-        registerScan(scanId, controller)
-      }
-    } catch {
-      // Ignore if not available
-    }
+    registerScan(scanId, controller)
 
     // Wrapped progress callback that also broadcasts
     const broadcastProgress = (currentPath: string, bytes: number, items: number) => {
@@ -356,13 +349,7 @@ export class DirectoryScanner {
       ? AbortSignal.any([options.signal, controller.signal])
       : controller.signal
 
-    // Register scan for cancellation support
-    try {
-      const registerScan = (global as any).__registerScan
-      if (registerScan) {
-        registerScan(scanId, controller)
-      }
-    } catch {}
+    registerScan(scanId, controller)
 
     const results: LargeFileEntry[] = []
     let itemsScanned = 0
@@ -445,13 +432,7 @@ export class DirectoryScanner {
       ? AbortSignal.any([options.signal, controller.signal])
       : controller.signal
 
-    // Register scan for cancellation support
-    try {
-      const registerScan = (global as any).__registerScan
-      if (registerScan) {
-        registerScan(scanId, controller)
-      }
-    } catch {}
+    registerScan(scanId, controller)
 
     const crypto = await import('crypto')
 

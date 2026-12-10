@@ -3,7 +3,7 @@ import * as path from 'path'
 import * as os from 'os'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import { CleanResult } from '../../types'
+import { AppInstallInfo, AssociatedFile, UninstallPlan, UninstallResult } from '../../types'
 import { logger } from './logger'
 import { validateCleanPath, getDirectorySize } from './cleaner'
 import { adminRmScript } from './pathSafety'
@@ -14,26 +14,21 @@ import * as fsSync from 'fs'
 
 const execFileAsync = promisify(execFile)
 
-// Worker pool for parallel processing
+// Worker pool for parallel processing: fixed worker count, results in input order.
 const MAX_CONCURRENT = 8
-async function parallelMap<T, R>(items: T[], fn: (item: T) => Promise<R>, concurrency = MAX_CONCURRENT): Promise<R[]> {
-  const results: R[] = []
-  const executing: Promise<void>[] = []
-  
-  for (const item of items) {
-    const promise = fn(item).then(result => {
-      results.push(result)
-    })
-    executing.push(promise)
-    
-    if (executing.length >= concurrency) {
-      await Promise.race(executing)
-      const idx = executing.findIndex(p => p === promise)
-      if (idx >= 0) executing.splice(idx, 1)
+export async function parallelMap<T, R>(items: T[], fn: (item: T) => Promise<R>, concurrency = MAX_CONCURRENT): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  const limit = Math.max(1, Math.min(concurrency, items.length || 1))
+  let nextIndex = 0
+
+  async function worker(): Promise<void> {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++
+      results[idx] = await fn(items[idx])
     }
   }
-  
-  await Promise.all(executing)
+
+  await Promise.all(Array.from({ length: limit }, () => worker()))
   return results
 }
 
@@ -511,40 +506,8 @@ function isProtectedBundleId(bundleId: string): boolean {
   return Array.from(PROTECTED_BUNDLE_IDS).some(protectedId => lower.startsWith(protectedId.toLowerCase()))
 }
 
-export interface AppInstallInfo {
-  bundleId: string
-  name: string
-  version: string
-  appPath: string
-  appSizeBytes: number
-  receiptPaths: string[]
-  associatedFiles: AssociatedFile[]
-  totalSizeBytes: number
-  installSource: 'app-store' | 'developer-id' | 'unsigned' | 'pkg' | 'unknown'
-  lastModified: number
-}
-
-export interface AssociatedFile {
-  path: string
-  type: 'app-support' | 'caches' | 'preferences' | 'containers' | 'logs' | 'launch-agent' | 'launch-daemon' | 'saved-state' | 'receipt' | 'other'
-  sizeBytes: number
-  description: string
-  isProtected: boolean
-  bundleId?: string
-}
-
-export interface UninstallPlan {
-  appInfo: AppInstallInfo
-  itemsToRemove: AssociatedFile[]
-  totalFreedBytes: number
-  warnings: string[]
-  requiresAdmin: boolean
-}
-
-export interface UninstallResult extends CleanResult {
-  appName: string
-  bundleId: string
-}
+// AppInstallInfo / AssociatedFile / UninstallPlan / UninstallResult are defined
+// once in src/types/index.ts and imported above. Do not redefine them here.
 
 // Main scan function - heavily optimized
 export async function scanInstalledAppsWithDetails(): Promise<AppInstallInfo[]> {
@@ -738,6 +701,13 @@ export async function executeUninstall(plan: UninstallPlan, permanent = false): 
     try {
       const validatedPath = validateCleanPath(item.path)
 
+      // Never trust the renderer-supplied plan: re-check protection here too.
+      if (item.isProtected || isProtectedPath(validatedPath) || isProtectedBundleId(item.bundleId || '')) {
+        result.failedPaths.push({ path: validatedPath, error: 'Защищённый системный элемент, удаление запрещено' })
+        logger.warn('uninstaller', `Заблокировано удаление защищённого элемента: ${validatedPath}`)
+        continue
+      }
+
       if (await isPathWhitelisted(validatedPath)) {
         result.failedPaths.push({ path: validatedPath, error: 'Путь находится в белом списке' })
         logger.warn('uninstaller', `Пропущен защищённый путь из белого списка: ${validatedPath}`)
@@ -773,7 +743,16 @@ export async function executeUninstall(plan: UninstallPlan, permanent = false): 
   // Remove app bundle
   try {
     const appPath = appInfo.appPath
+    if (typeof appPath !== 'string' || !appPath.endsWith('.app')) {
+      throw new Error('Некорректный путь приложения (ожидается .app бандл)')
+    }
+    if (appInfo.bundleId && isProtectedBundleId(appInfo.bundleId)) {
+      throw new Error('Системное приложение Apple защищено от удаления')
+    }
     const validatedAppPath = validateCleanPath(appPath)
+    if (!validatedAppPath.endsWith('.app')) {
+      throw new Error('Некорректный путь приложения (ожидается .app бандл)')
+    }
 
     if (await isPathWhitelisted(validatedAppPath)) {
       throw new Error('Приложение находится в белом списке')

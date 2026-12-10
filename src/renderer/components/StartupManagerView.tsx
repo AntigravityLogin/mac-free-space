@@ -20,7 +20,7 @@ export const StartupManagerView: React.FC = () => {
         setItems(data)
       }
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setLoading(false)
     }
@@ -39,7 +39,7 @@ export const StartupManagerView: React.FC = () => {
         await scan()
       }
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setActionLoading(false)
     }
@@ -56,7 +56,7 @@ export const StartupManagerView: React.FC = () => {
         setSuccessMessage(`Не удалось остановить службу: ${res.error || 'Неизвестная ошибка'}`)
       }
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setActionLoading(false)
     }
@@ -73,7 +73,7 @@ export const StartupManagerView: React.FC = () => {
         setSuccessMessage(`Не удалось запустить службу: ${res.error || 'Неизвестная ошибка'}`)
       }
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setActionLoading(false)
     }
@@ -88,7 +88,7 @@ export const StartupManagerView: React.FC = () => {
       setItemToDelete(null)
       await scan()
     } catch (e) {
-      console.error(e)
+      window.electronAPI?.log?.('error', 'ui', String(e))
     } finally {
       setActionLoading(false)
     }

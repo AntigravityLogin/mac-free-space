@@ -17,6 +17,28 @@ export const ALLOWED_CLEAN_ROOTS = [
   '/usr/local',
 ] as const
 
+/**
+ * Credential / keychain subtrees that must never be deletion targets,
+ * even though they live under the (broad) home-directory allowed root.
+ * Prefix-based: the path itself and anything below it are denied.
+ */
+function denyPrefixPaths(): string[] {
+  const home = os.homedir()
+  const sensitive = [
+    path.join(home, '.ssh'),
+    path.join(home, '.gnupg'),
+    path.join(home, '.aws'),
+    path.join(home, '.config/gcloud'),
+    path.join(home, 'Library/Keychains'),
+  ]
+  return sensitive.map((p) => path.resolve(p))
+}
+
+export function isSensitivePath(targetPath: string): boolean {
+  const target = path.resolve(targetPath)
+  return denyPrefixPaths().some((root) => target === root || target.startsWith(root + path.sep))
+}
+
 function denyExactPaths(): Set<string> {
   const home = os.homedir()
   const exact = [
@@ -70,6 +92,10 @@ export function validateCleanPath(targetPath: string): string {
     throw new Error(`Path is a protected root and cannot be deleted directly: ${targetPath}`)
   }
 
+  if (isSensitivePath(normalized)) {
+    throw new Error(`Path is in a protected credential subtree and cannot be deleted: ${targetPath}`)
+  }
+
   const allowed = ALLOWED_CLEAN_ROOTS.some((root) => isUnderRoot(normalized, root))
   if (!allowed) {
     throw new Error(
@@ -80,7 +106,7 @@ export function validateCleanPath(targetPath: string): string {
   // Symlink-escape check: the real location must also be allowed & not denied.
   try {
     const real = fs.realpathSync(normalized)
-    if (deny.has(real)) {
+    if (deny.has(real) || isSensitivePath(real)) {
       throw new Error(`Path resolves to a protected root: ${targetPath}`)
     }
     const realAllowed = ALLOWED_CLEAN_ROOTS.some((root) => isUnderRoot(real, root))

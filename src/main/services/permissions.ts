@@ -1,11 +1,27 @@
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { exec } from 'child_process'
+import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { logger } from './logger'
 
-const execAsync = promisify(exec)
+const execFileAsync = promisify(execFile)
+
+export const TCC_DB_PATH = '/Library/Application Support/com.apple.TCC/TCC.db'
+
+/**
+ * Decide FDA presence from probe results. A single readable non-TCC path is
+ * not enough (false positives); reading TCC.db itself, or at least two
+ * protected locations, counts as real Full Disk Access.
+ */
+export function evaluateFullDiskAccess(
+  testedPaths: Array<{ path: string; accessible: boolean }>,
+): boolean {
+  const tccProbe = testedPaths.find((t) => t.path === TCC_DB_PATH)
+  if (tccProbe?.accessible) return true
+  const accessibleCount = testedPaths.filter((t) => t.accessible).length
+  return accessibleCount >= 2
+}
 
 export interface FullDiskAccessStatus {
   hasFullDiskAccess: boolean
@@ -29,11 +45,10 @@ export async function checkFullDiskAccess(): Promise<FullDiskAccessStatus> {
     path.join(home, 'Downloads'),
     path.join(home, 'Documents'),
     path.join(home, 'Library/PersonalizationPortrait'),
-    '/Library/Application Support/com.apple.TCC/TCC.db'
+    TCC_DB_PATH
   ]
 
   const testedPaths: Array<{ path: string; accessible: boolean; error?: string }> = []
-  let anyAccessible = false
 
   for (const itemPath of candidates) {
     try {
@@ -42,7 +57,6 @@ export async function checkFullDiskAccess(): Promise<FullDiskAccessStatus> {
         try {
           fs.accessSync(itemPath, fs.constants.R_OK)
           testedPaths.push({ path: itemPath, accessible: true })
-          anyAccessible = true
         } catch (e: any) {
           if (e.code === 'ENOENT') {
             // Not existing is neutral, but doesn't prove FDA
@@ -58,12 +72,10 @@ export async function checkFullDiskAccess(): Promise<FullDiskAccessStatus> {
       if (stat.isDirectory()) {
         fs.readdirSync(itemPath)
         testedPaths.push({ path: itemPath, accessible: true })
-        anyAccessible = true
       } else {
         const fd = fs.openSync(itemPath, 'r')
         fs.closeSync(fd)
         testedPaths.push({ path: itemPath, accessible: true })
-        anyAccessible = true
       }
     } catch (err: any) {
       testedPaths.push({
@@ -74,13 +86,14 @@ export async function checkFullDiskAccess(): Promise<FullDiskAccessStatus> {
     }
   }
 
+  const hasFullDiskAccess = evaluateFullDiskAccess(testedPaths)
   const result: FullDiskAccessStatus = {
-    hasFullDiskAccess: anyAccessible,
+    hasFullDiskAccess,
     testedPaths,
     checkedAt: Date.now()
   }
 
-  if (anyAccessible) {
+  if (hasFullDiskAccess) {
     logger.success('system', 'Проверка прав Full Disk Access: Доступ предоставлен (TCC разрешен)')
   } else {
     logger.warn('system', 'Проверка прав Full Disk Access: Ограниченный доступ (TCC блокирует системные каталоги)')
@@ -96,7 +109,7 @@ export async function openFullDiskAccessSettings(): Promise<{ success: boolean; 
   logger.info('system', 'Открытие системных настроек: Конфиденциальность -> Полный доступ к диску...')
   try {
     // macOS Ventura / Sonoma / Sequoia URL
-    await execAsync('open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"')
+    await execFileAsync('open', ['x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles'])
     return { success: true, message: 'Настройки безопасности macOS успешно открыты' }
   } catch (error: any) {
     logger.error('system', `Не удалось открыть настройки безопасности: ${error.message}`)
