@@ -1,4 +1,5 @@
-import { ipcMain } from 'electron'
+import { ipcMain, app } from 'electron'
+import { getCleanupHistory, clearCleanupHistory } from './services/history'
 import { getDiskUsage } from './services/disk'
 import { scanSmartCleanItems, cleanItems } from './services/cleaner'
 import { scanDevCleanItems } from './services/devClean'
@@ -14,7 +15,7 @@ import { scanDownloadsFolder } from './services/downloads'
 import { scanBrowserCaches } from './services/browsers'
 import { scanMessengerCaches } from './services/messengers'
 import { getSystemMetrics, rebuildSpotlightIndex, purgeMemory } from './services/sysMetrics'
-import { getDetailedMemoryInfo, getProcessesMemory, killProcess, killProcessGroup, executeMemoryAction } from './services/memoryManager'
+import { getDetailedMemoryInfo, getProcessesMemory, killProcess, killProcessGroup, executeMemoryAction } from './services/memory'
 import { calculateStorageBreakdown } from './services/storageBreakdown'
 import { getDataVolumeSummary, scanDataFolder } from './services/dataAnalyzer'
 import { DNS_PROFILES, AI_DNS_PROFILES, TTL_PROFILES, getCurrentDnsStatus, applyDnsProfile, getCurrentTtl, applyTtlProfile } from './services/dnsManager'
@@ -43,6 +44,19 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('logs:add', (_, level: any, category: any, message: string, details?: any) => {
     return logger.add(level || 'info', category || 'system', message, details)
   })
+
+  // App version (single source of truth: package.json via Electron)
+  ipcMain.handle('app:getVersion', () => app.getVersion())
+
+  // Cleanup history (Dashboard widget)
+  ipcMain.handle('history:get', async () => getCleanupHistory())
+  ipcMain.handle('history:clear', async () => clearCleanupHistory())
+
+  // --- Input validation helpers for destructive handlers ---
+  const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
+  const isValidPid = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 1
+  const isStringArray = (v: unknown): v is string[] =>
+    Array.isArray(v) && v.every((x) => typeof x === 'string' && x.length > 0)
 
   // Data Volume deep breakdown
   ipcMain.handle('dataAnalyzer:getSummary', async () => {
@@ -103,22 +117,27 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('memory:killProcess', async (_, pid: number, force?: boolean) => {
+    if (!isValidPid(pid)) return { success: false, message: 'Некорректный PID' }
     try {
-      return await killProcess(pid, force)
+      return await killProcess(pid, force === true)
     } catch (err: any) {
       return { success: false, message: err.message || 'Ошибка завершения процесса' }
     }
   })
 
   ipcMain.handle('memory:killProcessGroup', async (_, pids: number[], force?: boolean) => {
+    if (!Array.isArray(pids) || pids.length === 0 || !pids.every(isValidPid)) {
+      return { success: false, message: 'Некорректный список PID' }
+    }
     try {
-      return await killProcessGroup(pids, force)
+      return await killProcessGroup(pids, force === true)
     } catch (err: any) {
       return { success: false, message: err.message || 'Ошибка завершения группы процессов' }
     }
   })
 
   ipcMain.handle('memory:executeAction', async (_, actionId: string) => {
+    if (!isNonEmptyString(actionId)) return { success: false, message: 'Некорректное действие' }
     try {
       return await executeMemoryAction(actionId)
     } catch (err: any) {
@@ -140,6 +159,9 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('dns:apply', async (_, profileId: string | null) => {
+    if (profileId !== null && !isNonEmptyString(profileId)) {
+      return { success: false, message: 'Некорректный DNS-профиль' }
+    }
     try {
       return await applyDnsProfile(profileId)
     } catch (err: any) {
@@ -166,6 +188,7 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('dns:applyTtl', async (_, profileId: string) => {
+    if (!isNonEmptyString(profileId)) return { success: false, message: 'Некорректный TTL-профиль' }
     try {
       return await applyTtlProfile(profileId)
     } catch (err: any) {
@@ -278,8 +301,11 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('uninstaller:execute', async (_, plan: UninstallPlan, permanent?: boolean) => {
+    if (!plan || typeof plan !== 'object' || !Array.isArray(plan.itemsToRemove) || !plan.appInfo || typeof plan.appInfo !== 'object') {
+      return { freedBytes: 0, deletedPaths: [], failedPaths: [{ path: '', error: 'Некорректный план удаления' }], appName: '', bundleId: '' }
+    }
     try {
-      return await executeUninstall(plan, permanent)
+      return await executeUninstall(plan, permanent === true)
     } catch (err: any) {
       console.error('[IPC] uninstaller:execute error:', err)
       return { freedBytes: 0, deletedPaths: [], failedPaths: [{ path: '', error: err.message }], appName: '', bundleId: '' }
@@ -287,8 +313,11 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('uninstaller:executeBatch', async (_, plans: UninstallPlan[], permanent?: boolean) => {
+    if (!Array.isArray(plans) || plans.some((p) => !p || !Array.isArray(p.itemsToRemove) || !p.appInfo)) {
+      return []
+    }
     try {
-      return await executeBatchUninstall(plans, permanent)
+      return await executeBatchUninstall(plans, permanent === true)
     } catch (err: any) {
       console.error('[IPC] uninstaller:executeBatch error:', err)
       return []
@@ -326,6 +355,7 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('startup:toggle', async (_, itemPath: string) => {
+    if (!isNonEmptyString(itemPath)) return { success: false, error: 'Некорректный путь' }
     try {
       return await toggleStartupItem(itemPath)
     } catch (err: any) {
@@ -335,6 +365,7 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('startup:stop', async (_, itemPath: string, label: string) => {
+    if (!isNonEmptyString(itemPath) || !isNonEmptyString(label)) return { success: false, error: 'Некорректные параметры' }
     try {
       return await stopStartupItem(itemPath, label)
     } catch (err: any) {
@@ -344,6 +375,7 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('startup:start', async (_, itemPath: string) => {
+    if (!isNonEmptyString(itemPath)) return { success: false, error: 'Некорректный путь' }
     try {
       return await startStartupItem(itemPath)
     } catch (err: any) {
@@ -362,6 +394,7 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('whitelist:add', async (_, targetPath: string) => {
+    if (!isNonEmptyString(targetPath)) return []
     try {
       return await addToWhitelist(targetPath)
     } catch (err) {
@@ -370,6 +403,7 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('whitelist:remove', async (_, targetPath: string) => {
+    if (!isNonEmptyString(targetPath)) return []
     try {
       return await removeFromWhitelist(targetPath)
     } catch (err) {
@@ -388,8 +422,11 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('cleaner:clean', async (_, paths: string[], permanent: boolean) => {
+    if (!isStringArray(paths)) {
+      return { freedBytes: 0, deletedPaths: [], failedPaths: [{ path: '', error: 'Некорректный список путей' }] }
+    }
     try {
-      return await cleanItems(paths, permanent)
+      return await cleanItems(paths, permanent === true)
     } catch (err: any) {
       console.error('[IPC] cleaner:clean error:', err)
       return { freedBytes: 0, deletedPaths: [], failedPaths: [{ path: '', error: err.message }] }
@@ -437,6 +474,9 @@ export function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('system:deleteSnapshot', async (_, snapshotDate: string) => {
+    if (!isNonEmptyString(snapshotDate) || !/^\d{4}-\d{2}-\d{2}/.test(snapshotDate)) {
+      return { success: false, message: 'Некорректная дата снимка' }
+    }
     try {
       return await deleteLocalSnapshot(snapshotDate)
     } catch (err: any) {

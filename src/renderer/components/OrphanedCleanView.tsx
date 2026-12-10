@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { Ghost, Search, ExternalLink, Trash2, RefreshCw, CheckCircle2, FolderX, ShieldAlert, ChevronDown, ChevronRight } from 'lucide-react'
+import { Ghost, Search, ExternalLink, Trash2, RefreshCw, CheckCircle2, FolderX, ShieldAlert, ShieldCheck, ChevronDown, ChevronRight } from 'lucide-react'
 import { OrphanedItem } from '../../types'
 import { formatBytes, formatDate } from '../utils/format'
 import { ConfirmModal } from './ConfirmModal'
@@ -54,6 +54,23 @@ export const OrphanedCleanView: React.FC = () => {
       setSelectedIds(new Set())
     } else {
       setSelectedIds(new Set(filteredItems.map(i => i.id)))
+    }
+  }
+
+  const handleWhitelistItem = async (item: OrphanedItem) => {
+    try {
+      for (const p of item.paths) {
+        await window.electronAPI.addToWhitelist(p.path)
+      }
+      setItems((prev) => prev.filter((i) => i.id !== item.id))
+      setSelectedIds((prev) => {
+        const next = new Set(prev)
+        next.delete(item.id)
+        return next
+      })
+      setSuccessMessage(`"${item.name}" добавлен в белый список и защищён от очистки.`)
+    } catch (e) {
+      console.error(e)
     }
   }
 
@@ -219,6 +236,17 @@ export const OrphanedCleanView: React.FC = () => {
                     </div>
 
                     <div className="flex items-center gap-6 flex-shrink-0">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void handleWhitelistItem(item)
+                        }}
+                        className="p-1.5 rounded-lg text-emerald-400 hover:text-emerald-200 hover:bg-emerald-500/10 transition"
+                        title="Защитить: добавить все пути в белый список"
+                        aria-label={`Защитить ${item.name}`}
+                      >
+                        <ShieldCheck className="w-4 h-4" />
+                      </button>
                       <span className="text-zinc-400">{formatDate(item.lastModified)}</span>
                       <span className="text-sm font-bold text-white font-mono min-w-[80px] text-right">
                         {formatBytes(item.totalSizeBytes)}

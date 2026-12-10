@@ -1,13 +1,11 @@
-import { app, BrowserWindow, shell, Tray, Menu, nativeImage } from 'electron'
+import { app, BrowserWindow, shell, Tray, Menu, nativeImage, Notification } from 'electron'
 import * as path from 'path'
-import * as fs from 'fs'
 import { fileURLToPath } from 'url'
 import { registerIpcHandlers } from './ipc'
 import { getDiskUsage } from './services/disk'
 import { getSystemMetrics } from './services/sysMetrics'
 import { formatBytes } from '../renderer/utils/format'
 import { logger } from './services/logger'
-import { initializeContainer } from './container'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -16,31 +14,33 @@ if (process.platform === 'darwin' && app) app.setName('MacFreeSpace')
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
+let trayInterval: ReturnType<typeof setInterval> | null = null
+let lastLowDiskNoticeAt = 0
 
-// Initialize DI container
-initializeContainer()
-logger.info('system', 'DI Container initialized')
+function liveWindow(): BrowserWindow | null {
+  return win && !win.isDestroyed() ? win : null
+}
+
+function focusOrCreateWindow(navigateTab?: string): void {
+  const w = liveWindow()
+  if (w) {
+    if (!w.isVisible()) w.show()
+    w.focus()
+    if (navigateTab) w.webContents.send('navigate-tab', navigateTab)
+  } else {
+    void createWindow().then(() => {
+      if (navigateTab) liveWindow()?.webContents.send('navigate-tab', navigateTab)
+    })
+  }
+}
 
 // Register IPC handlers
 registerIpcHandlers()
-logger.info('system', 'Инициализация MacFreeSpace v0.10.9. Регистрация IPC-обработчиков...')
+logger.info('system', `Инициализация MacFreeSpace v${app.getVersion()}. Регистрация IPC-обработчиков...`)
 
-
-// Robust path discovery for preload script
+// Single built preload: dist-electron/preload/index.cjs (../preload relative to main bundle)
 function getPreloadPath(): string {
-  const root = app.getAppPath()
-  const candidates = [
-    path.join(root, 'src/preload.cjs'),
-    path.join(root, 'dist-electron/preload.cjs'),
-    path.join(__dirname, '../preload/index.cjs'),
-    path.join(root, 'dist-electron/main/index.cjs')
-  ]
-  for (const c of candidates) {
-    if (fs.existsSync(c)) {
-      return c
-    }
-  }
-  return path.join(root, 'src/preload.cjs')
+  return path.join(__dirname, '../preload/index.cjs')
 }
 
 const url = process.env.VITE_DEV_SERVER_URL
@@ -63,13 +63,25 @@ async function createWindow() {
     webPreferences: {
       preload,
       nodeIntegration: false,
-      contextIsolation: true
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true
     }
   })
 
+  win.on('closed', () => {
+    win = null
+  })
+
   // Forward renderer console logs to terminal
-  win.webContents.on('console-message', (_event, level, message, line, sourceId) => {
-    console.log(`[Renderer ${level}]: ${message} (${sourceId}:${line})`)
+  win.webContents.on('console-message', (details) => {
+    const { level, message, lineNumber, sourceId } = details as unknown as {
+      level: string
+      message: string
+      lineNumber: number
+      sourceId: string
+    }
+    console.log(`[Renderer ${level}]: ${message} (${sourceId}:${lineNumber})`)
   })
 
   if (url) {
@@ -86,6 +98,15 @@ async function createWindow() {
       shell.openExternal(url)
     }
     return { action: 'deny' }
+  })
+
+  // Block navigating the app window away from our own UI
+  win.webContents.on('will-navigate', (event, targetUrl) => {
+    const isDevUrl = !!url && targetUrl.startsWith(url)
+    const isFile = targetUrl.startsWith('file://')
+    if (!isDevUrl && !isFile) {
+      event.preventDefault()
+    }
   })
 }
 
@@ -108,8 +129,23 @@ async function setupTray() {
           tray?.setTitle(` 💿 ${disk.usedPercentage}% `)
         }
 
+        // Low-space heads-up at most once a day (no auto-cleanup, ever)
+        if (disk.usedPercentage >= 92 && Date.now() - lastLowDiskNoticeAt > 24 * 60 * 60 * 1000) {
+          lastLowDiskNoticeAt = Date.now()
+          try {
+            if (Notification.isSupported()) {
+              new Notification({
+                title: 'MacFreeSpace: мало свободного места',
+                body: `Занято ${disk.usedPercentage}% диска — свободно ${formatBytes(disk.freeBytes)}.`,
+              }).show()
+            }
+          } catch {
+            // ignore
+          }
+        }
+
         const contextMenu = Menu.buildFromTemplate([
-          { label: 'MacFreeSpace v0.4.0', enabled: false },
+          { label: `MacFreeSpace v${app.getVersion()}`, enabled: false },
           { type: 'separator' },
           { label: `Диск: ${formatBytes(disk.freeBytes)} свободно (${disk.usedPercentage}% занято)`, enabled: false },
           { label: `ОЗУ: ${metrics.ramUsagePercentage}% занято (${formatBytes(metrics.freeRamBytes)} свободно)`, enabled: false },
@@ -117,23 +153,11 @@ async function setupTray() {
           { type: 'separator' },
           {
             label: 'Открыть главное окно',
-            click: () => {
-              if (win) {
-                win.show()
-                win.focus()
-              } else {
-                createWindow()
-              }
-            }
+            click: () => focusOrCreateWindow()
           },
           {
             label: 'Быстрая очистка кэшей',
-            click: () => {
-              if (win) {
-                win.show()
-                win.webContents.send('navigate-tab', 'smart-clean')
-              }
-            }
+            click: () => focusOrCreateWindow('smart-clean')
           },
           { type: 'separator' },
           { label: 'Завершить', click: () => app.quit() }
@@ -147,37 +171,63 @@ async function setupTray() {
 
     await updateTrayMenu()
     // Periodic update every 30 seconds
-    setInterval(updateTrayMenu, 30000)
+    trayInterval = setInterval(updateTrayMenu, 30000)
 
-    tray.on('click', () => {
-      if (win) {
-        if (win.isVisible()) win.focus()
-        else win.show()
-      } else {
-        createWindow()
-      }
-    })
+    tray.on('click', () => focusOrCreateWindow())
   } catch (err) {
     console.error('[Main] Tray creation error:', err)
   }
 }
 
-app.whenReady().then(async () => {
-  await createWindow()
-  setupTray()
-})
+// Single instance: a second launch just focuses the existing window
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+if (!gotSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => focusOrCreateWindow())
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit()
-  }
-})
+  app.whenReady().then(async () => {
+    await createWindow()
+    setupTray()
 
-app.on('activate', () => {
-  const allWindows = BrowserWindow.getAllWindows()
-  if (allWindows.length) {
-    allWindows[0].focus()
-  } else {
-    createWindow()
-  }
-})
+    // Silent update check for packaged builds (GitHub Releases publisher).
+    // Downloads in background; Electron prompts via the standard updater
+    // flow on next restart — never force-restarts while scanning/cleaning.
+    if (app.isPackaged) {
+      setTimeout(() => {
+        import('electron-updater')
+          .then(({ autoUpdater }) => {
+            autoUpdater.logger = null
+            return autoUpdater.checkForUpdates()
+          })
+          .then((res: any) => {
+            if (res?.updateInfo && res.updateInfo.version !== app.getVersion()) {
+              logger.info('system', `Доступно обновление: ${res.updateInfo.version}`)
+            }
+          })
+          .catch((err: any) => {
+            logger.warn('system', `Проверка обновлений не удалась: ${err?.message || err}`)
+          })
+      }, 8000)
+    }
+  })
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit()
+    }
+  })
+
+  app.on('activate', () => {
+    focusOrCreateWindow()
+  })
+
+  app.on('before-quit', () => {
+    if (trayInterval) {
+      clearInterval(trayInterval)
+      trayInterval = null
+    }
+    tray?.destroy()
+    tray = null
+  })
+}

@@ -5,6 +5,8 @@ import { OrphanedItem } from '../../types'
 import { getDirectorySize } from './cleaner'
 import { logger } from './logger'
 import { CACHE_KEYS, CACHE_TTL, withCache } from './cache'
+import { getWhitelist } from './whitelist'
+import { isPathWhitelistedPath } from './pathSafety'
 
 
 // System components and essential services to always protect
@@ -105,6 +107,7 @@ async function getInstalledAppIdentifiers(): Promise<{ names: Set<string>; bundl
 async function scanOrphanedItemsInternal(): Promise<OrphanedItem[]> {
   logger.info('orphaned', 'Запущено сканирование остатков удаленных программ (Application Support, Caches, Containers, Saved State)...')
   const home = os.homedir()
+  const userWhitelist = await getWhitelist()
   const { names: installedNames, bundleIds: installedBundleIds } = await getInstalledAppIdentifiers()
 
   const locations: Array<{ dir: string; type: 'Application Support' | 'Caches' | 'Containers' | 'Preferences' | 'Saved State' | 'Logs' }> = [
@@ -152,6 +155,7 @@ async function scanOrphanedItemsInternal(): Promise<OrphanedItem[]> {
 
         if (!isInstalled) {
           const fullPath = path.join(loc.dir, entryName)
+          if (isPathWhitelistedPath(fullPath, userWhitelist)) continue
           try {
             const stats = await fs.stat(fullPath)
             const size = entry.isDirectory() ? await getDirectorySize(fullPath, 2) : stats.size

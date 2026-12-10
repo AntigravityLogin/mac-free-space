@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   HardDrive,
   Sparkles,
@@ -50,28 +50,70 @@ interface SidebarProps {
   onToggleTheme: () => void
 }
 
+export interface NavItemDef {
+  id: TabType
+  label: string
+  icon: React.ComponentType<{ className?: string }>
+}
+
+export const NAV_GROUPS: Array<{ title: string; items: NavItemDef[] }> = [
+  {
+    title: 'Обзор',
+    items: [
+      { id: 'dashboard', label: 'Обзор системы', icon: HardDrive },
+      { id: 'memory', label: 'Память & Утечки (RAM)', icon: Activity },
+      { id: 'where-space-went', label: 'Куда делось место?', icon: PieChart },
+      { id: 'data-analyzer', label: 'Разбор тома Data', icon: Layers },
+    ],
+  },
+  {
+    title: 'Очистка',
+    items: [
+      { id: 'smart-clean', label: 'Умная очистка', icon: Sparkles },
+      { id: 'orphaned', label: 'Остатки программ', icon: Ghost },
+      { id: 'downloads', label: 'Загрузки (.dmg/.pkg)', icon: Download },
+      { id: 'browsers', label: 'Браузеры', icon: Globe },
+      { id: 'messengers', label: 'Мессенджеры', icon: Send },
+      { id: 'dev-clean', label: 'Для разработчиков', icon: Code2 },
+      { id: 'mobilesync', label: 'Бэкапы iOS', icon: Smartphone },
+    ],
+  },
+  {
+    title: 'Приложения и файлы',
+    items: [
+      { id: 'applications', label: 'Программы', icon: LayoutGrid },
+      { id: 'uninstaller', label: 'Uninstaller Pro', icon: Trash2 },
+      { id: 'large-files', label: 'Большие файлы', icon: FileArchive },
+      { id: 'duplicates', label: 'Поиск дубликатов', icon: Copy },
+      { id: 'similar-photos', label: 'Похожие фото', icon: Image },
+    ],
+  },
+  {
+    title: 'Система',
+    items: [
+      { id: 'startup', label: 'Автозагрузка', icon: Rocket },
+      { id: 'system', label: 'DNS & Time Machine', icon: Globe },
+      { id: 'log', label: 'Журнал событий (Log)', icon: Terminal },
+    ],
+  },
+]
+
+export const ALL_NAV_ITEMS: NavItemDef[] = NAV_GROUPS.flatMap((g) => g.items)
+
 export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onSelectTab, isLightTheme, onToggleTheme }) => {
-  const mainNavItems = [
-    { id: 'dashboard', label: 'Обзор системы', icon: HardDrive },
-    { id: 'memory', label: 'Память & Утечки (RAM)', icon: Activity },
-    { id: 'where-space-went', label: 'Куда делось место?', icon: PieChart },
-    { id: 'data-analyzer', label: 'Разбор тома Data', icon: Layers },
-    { id: 'applications', label: 'Программы', icon: LayoutGrid },
-    { id: 'uninstaller', label: 'Uninstaller Pro', icon: Trash2 },
-    { id: 'orphaned', label: 'Остатки программ', icon: Ghost },
-    { id: 'similar-photos', label: 'Похожие фото', icon: Image },
-    { id: 'downloads', label: 'Загрузки (.dmg/.pkg)', icon: Download },
-    { id: 'browsers', label: 'Браузеры', icon: Globe },
-    { id: 'messengers', label: 'Мессенджеры', icon: Send },
-    { id: 'smart-clean', label: 'Умная очистка', icon: Sparkles },
-    { id: 'mobilesync', label: 'Бэкапы iOS', icon: Smartphone },
-    { id: 'dev-clean', label: 'Для разработчиков', icon: Code2 },
-    { id: 'large-files', label: 'Большие файлы', icon: FileArchive },
-    { id: 'duplicates', label: 'Поиск дубликатов', icon: Copy },
-    { id: 'startup', label: 'Автозагрузка', icon: Rocket },
-    { id: 'system', label: 'DNS & Time Machine', icon: Globe },
-    { id: 'log', label: 'Журнал событий (Log)', icon: Terminal },
-  ]
+  const [appVersion, setAppVersion] = useState('')
+  useEffect(() => {
+    let cancelled = false
+    window.electronAPI
+      ?.getAppVersion?.()
+      .then((v: string) => {
+        if (!cancelled && typeof v === 'string') setAppVersion(v)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
 
   return (
@@ -87,36 +129,47 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onSelectTab, isLig
           </div>
           <div>
             <h1 className="text-sm font-semibold text-[var(--mac-text)] tracking-tight">MacFreeSpace</h1>
-            <p className="text-[11px] text-[var(--mac-muted)]">v0.10.9 • macOS Utility</p>
+            <p className="text-[11px] text-[var(--mac-muted)]">{appVersion ? `v${appVersion} • ` : ''}macOS Utility</p>
           </div>
 
         </div>
 
         {/* Navigation Items */}
-        <nav className="space-y-0.5 max-h-[calc(100vh-160px)] overflow-y-auto pr-1">
-          {mainNavItems.map((item) => {
-            const Icon = item.icon
-            const active = currentTab === item.id
-            const isHighlight = item.id === 'where-space-went'
-            return (
-              <button
-                key={item.id}
-                onClick={() => onSelectTab(item.id as TabType)}
-                tabIndex={0}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectTab(item.id as TabType); }}}
-                className={`w-full flex items-center gap-3 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-150 focus-visible:outline-[var(--mac-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 ${
-                  active
-                    ? 'bg-blue-600/20 text-blue-400 border border-blue-500/30'
-                    : isHighlight
-                    ? 'text-indigo-300 hover:text-white hover:bg-indigo-950/40 border border-indigo-500/20 bg-indigo-950/20'
-                    : 'text-[var(--mac-muted)] hover:text-[var(--mac-text)] hover:bg-[var(--mac-hover)] border border-transparent'
-                }`}
-              >
-                <Icon className={`w-4 h-4 ${active ? 'text-blue-400' : isHighlight ? 'text-indigo-400' : 'text-[var(--mac-muted)]'}`} />
-                <span>{item.label}</span>
-              </button>
-            )
-          })}
+        <nav className="max-h-[calc(100vh-160px)] overflow-y-auto pr-1" aria-label="Разделы приложения">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.title} className="mb-3">
+              <p className="px-3 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--mac-muted)]">
+                {group.title}
+              </p>
+              <div className="space-y-0.5">
+                {group.items.map((item) => {
+                  const Icon = item.icon
+                  const active = currentTab === item.id
+                  const isHighlight = item.id === 'where-space-went'
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => onSelectTab(item.id)}
+                      tabIndex={0}
+                      aria-current={active ? 'page' : undefined}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectTab(item.id); }}}
+                      className={`w-full flex items-center gap-3 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-150 focus-visible:outline-[var(--mac-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                        active
+                          ? 'bg-blue-600/20 text-blue-400 border border-blue-500/30'
+                          : isHighlight
+                          ? 'text-indigo-300 hover:text-white hover:bg-indigo-950/40 border border-indigo-500/20 bg-indigo-950/20'
+                          : 'text-[var(--mac-muted)] hover:text-[var(--mac-text)] hover:bg-[var(--mac-hover)] border border-transparent'
+                      }`}
+                    >
+                      <Icon className={`w-4 h-4 ${active ? 'text-blue-400' : isHighlight ? 'text-indigo-400' : 'text-[var(--mac-muted)]'}`} />
+                      <span>{item.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
+          <p className="px-3 py-2 text-[10px] text-[var(--mac-muted)]">⌘K — быстрый поиск раздела</p>
         </nav>
       </div>
 

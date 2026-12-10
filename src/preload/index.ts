@@ -128,15 +128,23 @@ const api = {
     }
   },
   cancelScan: (scanId: string) => ipcRenderer.invoke('scan:cancel', scanId),
+
+  // App version & cleanup history
+  getAppVersion: () => ipcRenderer.invoke('app:getVersion'),
+  getCleanupHistory: () => ipcRenderer.invoke('history:get'),
+  clearCleanupHistory: () => ipcRenderer.invoke('history:clear'),
+
+  // Tray -> renderer navigation
+  onNavigateTab: (callback: (tab: string) => void) => {
+    const handler = (_: any, tab: string) => callback(tab)
+    ipcRenderer.on('navigate-tab', handler)
+    return () => {
+      ipcRenderer.removeListener('navigate-tab', handler)
+    }
+  },
 }
 
-// Expose directly to window
-try {
-  contextBridge.exposeInMainWorld('electronAPI', api)
-} catch {
-  // Fallback if contextIsolation is off
-  ;(window as any).electronAPI = api
-}
+contextBridge.exposeInMainWorld('electronAPI', api)
 
 export type ElectronAPI = typeof api
 

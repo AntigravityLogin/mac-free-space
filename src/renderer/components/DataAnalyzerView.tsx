@@ -26,6 +26,7 @@ import {
 import { DataFolderDrilldown, DataFolderItem, DataVolumeSummary } from '../../types'
 import { formatBytes } from '../utils/format'
 import { ConfirmModal } from './ConfirmModal'
+import { SizeTreemap } from './SizeTreemap'
 
 const QUICK_PRESETS = [
   { id: 'data-root', label: 'Корень Data', path: '/System/Volumes/Data', icon: HardDrive },
@@ -374,6 +375,25 @@ export const DataAnalyzerView: React.FC = () => {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* Treemap of largest entries (click a folder to drill down) */}
+      {drilldown && filteredItems.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs text-zinc-500">Treemap крупнейших элементов — нажмите на папку, чтобы углубиться:</p>
+          <SizeTreemap
+            items={filteredItems.map((item) => ({
+              id: item.id,
+              label: item.name,
+              sizeBytes: item.sizeBytes,
+              isDirectory: item.isDirectory,
+            }))}
+            onSelect={(tm) => {
+              const target = (drilldown.items || []).find((i) => i.id === tm.id)
+              if (target?.isDirectory) loadData(target.path)
+            }}
+          />
         </div>
       )}
 

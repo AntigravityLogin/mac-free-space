@@ -16,8 +16,8 @@ export const FullDiskAccessBanner: React.FC<Props> = ({ onPermissionChange, comp
   const checkFDA = async () => {
     setLoading(true)
     try {
-      if ((window as any).electronAPI?.checkPermissions) {
-        const res: FullDiskAccessStatus = await (window as any).electronAPI.checkPermissions()
+      if (window.electronAPI?.checkPermissions) {
+        const res: FullDiskAccessStatus = await window.electronAPI.checkPermissions()
         setStatus(res)
         onPermissionChange?.(res.hasFullDiskAccess)
         setJustChecked(true)
@@ -32,8 +32,8 @@ export const FullDiskAccessBanner: React.FC<Props> = ({ onPermissionChange, comp
 
   const handleOpenSettings = async () => {
     try {
-      if ((window as any).electronAPI?.openPrivacySettings) {
-        await (window as any).electronAPI.openPrivacySettings()
+      if (window.electronAPI?.openPrivacySettings) {
+        await window.electronAPI.openPrivacySettings()
       }
     } catch (err) {
       console.error('Failed to open privacy settings:', err)

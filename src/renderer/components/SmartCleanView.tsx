@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { Sparkles, Trash2, CheckCircle2, ChevronDown, ChevronRight, Folder, RefreshCw } from 'lucide-react'
-import { CleanableItem } from '../../types'
+import { CleanableItem, BrowserCacheItem, MessengerCacheItem } from '../../types'
 import { formatBytes } from '../utils/format'
 import { ConfirmModal } from './ConfirmModal'
 
@@ -12,10 +12,13 @@ export const SmartCleanView: React.FC = () => {
   const [cleaning, setCleaning] = useState(false)
   const [showConfirm, setShowConfirm] = useState(false)
   const [cleanSuccessMessage, setCleanSuccessMessage] = useState<string | null>(null)
+  const [extendedScanning, setExtendedScanning] = useState(false)
+  const [extendedLoaded, setExtendedLoaded] = useState(false)
 
   const scan = async () => {
     setLoading(true)
     setCleanSuccessMessage(null)
+    setExtendedLoaded(false)
     try {
       if (window.electronAPI) {
         const data = await window.electronAPI.scanSmartClean()
@@ -33,6 +36,97 @@ export const SmartCleanView: React.FC = () => {
   useEffect(() => {
     scan()
   }, [])
+
+  /**
+   * Extended one-click scan: merges Dev Clean, Browsers and Messengers
+   * scanners into Smart Clean. Paths already covered by the generic
+   * ~/Library/Caches sub-items are de-duplicated to avoid double counting.
+   */
+  const scanExtended = async () => {
+    if (!window.electronAPI || extendedScanning) return
+    setExtendedScanning(true)
+    setCleanSuccessMessage(null)
+    try {
+      const [devRes, browsersRes, messengersRes] = await Promise.allSettled([
+        window.electronAPI.scanDevClean(),
+        window.electronAPI.scanBrowserCaches(),
+        window.electronAPI.scanMessengerCaches(),
+      ])
+
+      const coveredPaths = items.flatMap((i) => (i.subItems || []).map((s) => s.path))
+      const isCovered = (p: string) =>
+        coveredPaths.some((covered) => p === covered || p.startsWith(covered + '/'))
+
+      const extra: CleanableItem[] = []
+
+      if (devRes.status === 'fulfilled' && Array.isArray(devRes.value)) {
+        for (const devItem of devRes.value as CleanableItem[]) {
+          const subs = (devItem.subItems || []).filter((s) => !isCovered(s.path))
+          if (devItem.subItems && devItem.subItems.length > 0 && subs.length === 0) continue
+          extra.push({
+            ...devItem,
+            id: `ext-dev-${devItem.id}`,
+            subItems: subs.length > 0 ? subs : devItem.subItems,
+            sizeBytes: subs.length > 0 ? subs.reduce((a, s) => a + s.sizeBytes, 0) : devItem.sizeBytes,
+          })
+        }
+      }
+
+      if (browsersRes.status === 'fulfilled' && Array.isArray(browsersRes.value)) {
+        for (const browser of browsersRes.value as BrowserCacheItem[]) {
+          const subs = browser.paths
+            .filter((p) => !isCovered(p.path))
+            .map((p) => ({ name: p.type, path: p.path, sizeBytes: p.sizeBytes }))
+          if (subs.length === 0) continue
+          extra.push({
+            id: `ext-browser-${browser.id}`,
+            name: `${browser.browserName} — кэши`,
+            path: subs[0].path,
+            category: 'cache',
+            sizeBytes: subs.reduce((a, s) => a + s.sizeBytes, 0),
+            description: 'Кэши браузера без профилей, сессий и паролей.',
+            removable: true,
+            subItems: subs,
+          })
+        }
+      }
+
+      if (messengersRes.status === 'fulfilled' && Array.isArray(messengersRes.value)) {
+        for (const messenger of messengersRes.value as MessengerCacheItem[]) {
+          // Only paths explicitly flagged safe are offered in one-click mode.
+          const subs = messenger.paths
+            .filter((p) => p.safe && !isCovered(p.path))
+            .map((p) => ({ name: p.type, path: p.path, sizeBytes: p.sizeBytes }))
+          if (subs.length === 0) continue
+          extra.push({
+            id: `ext-messenger-${messenger.id}`,
+            name: `${messenger.messengerName} — безопасные кэши`,
+            path: subs[0].path,
+            category: 'cache',
+            sizeBytes: subs.reduce((a, s) => a + s.sizeBytes, 0),
+            description: 'Только безопасные кэши мессенджера (медиа и переписка не затрагиваются).',
+            removable: true,
+            subItems: subs,
+          })
+        }
+      }
+
+      if (extra.length > 0) {
+        setItems((prev) => [...prev, ...extra])
+        setSelectedIds((prev) => new Set([...prev, ...extra.map((i) => i.id)]))
+      }
+      setExtendedLoaded(true)
+      setCleanSuccessMessage(
+        extra.length > 0
+          ? `Расширенное сканирование: добавлено категорий — ${extra.length}.`
+          : 'Расширенное сканирование завершено: нового мусора не найдено (или он уже включён выше).',
+      )
+    } catch (e) {
+      console.error(e)
+    } finally {
+      setExtendedScanning(false)
+    }
+  }
 
   const toggleSelect = (id: string) => {
     const next = new Set(selectedIds)
@@ -82,6 +176,15 @@ export const SmartCleanView: React.FC = () => {
           </p>
         </div>
         <div className="flex gap-2">
+          <button
+            onClick={scanExtended}
+            disabled={loading || cleaning || extendedScanning || extendedLoaded}
+            className="px-3.5 py-2 rounded-xl bg-zinc-800/80 hover:bg-zinc-700/80 disabled:opacity-40 text-zinc-300 transition flex items-center gap-2 text-xs font-medium border border-zinc-700/60"
+            title="Дополнительно просканировать кэши разработчиков, браузеров и мессенджеров"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${extendedScanning ? 'animate-spin' : ''}`} />
+            <span>{extendedScanning ? 'Расширенное…' : extendedLoaded ? 'Расширенное ✓' : 'Расширенное сканирование'}</span>
+          </button>
           <button
             onClick={scan}
             disabled={loading || cleaning}

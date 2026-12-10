@@ -17,6 +17,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   const [ramPurging, setRamPurging] = useState(false)
   const [ramPurgeMessage, setRamPurgeMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [cleanupHistory, setCleanupHistory] = useState<Array<{ timestamp: number; source: string; freedBytes: number; itemCount: number; permanent: boolean }>>([])
 
   const loadData = async () => {
     setLoading(true)
@@ -29,6 +30,15 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         if (window.electronAPI.getSystemMetrics) {
           const sys = await window.electronAPI.getSystemMetrics()
           setMetrics(sys)
+        }
+
+        if (window.electronAPI.getCleanupHistory) {
+          try {
+            const history = await window.electronAPI.getCleanupHistory()
+            if (Array.isArray(history)) setCleanupHistory(history)
+          } catch {
+            // history is best-effort
+          }
         }
       } else {
         setError('Мост Electron API не инициализирован.')
@@ -283,6 +293,54 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
           <span>{spotlightStatus || 'Переиндексировать'}</span>
         </button>
       </div>
+
+      {/* Cleanup History */}
+      {cleanupHistory.length > 0 && (
+        <div className="bg-zinc-900/50 border border-zinc-800/80 rounded-2xl p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-xs font-semibold text-white">История очисток</div>
+              <div className="text-[11px] text-zinc-400">
+                Освобождено всего: {formatBytes(cleanupHistory.reduce((acc, e) => acc + (e.freedBytes || 0), 0))} · операций: {cleanupHistory.length}
+              </div>
+            </div>
+            <button
+              onClick={async () => {
+                try {
+                  await window.electronAPI.clearCleanupHistory()
+                  setCleanupHistory([])
+                } catch {}
+              }}
+              className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-medium rounded-xl border border-zinc-700/60 transition"
+            >
+              Очистить историю
+            </button>
+          </div>
+          {/* Last 14 operations as proportional bars */}
+          <div className="flex items-end gap-1 h-14">
+            {[...cleanupHistory.slice(0, 14)].reverse().map((entry, idx) => {
+              const max = Math.max(...cleanupHistory.slice(0, 14).map((e) => e.freedBytes || 0), 1)
+              const h = Math.max(8, Math.round(((entry.freedBytes || 0) / max) * 100))
+              return (
+                <div
+                  key={`${entry.timestamp}-${idx}`}
+                  title={`${new Date(entry.timestamp).toLocaleString()}: ${formatBytes(entry.freedBytes || 0)} (${entry.itemCount} эл.)`}
+                  className="flex-1 rounded-t-md bg-gradient-to-t from-emerald-600/70 to-emerald-400/80 min-w-[6px]"
+                  style={{ height: `${h}%` }}
+                />
+              )
+            })}
+          </div>
+          <div className="space-y-1 max-h-32 overflow-y-auto">
+            {cleanupHistory.slice(0, 5).map((entry, idx) => (
+              <div key={`${entry.timestamp}-row-${idx}`} className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span>{new Date(entry.timestamp).toLocaleString()} · {entry.source}</span>
+                <span className="font-mono text-emerald-300">{formatBytes(entry.freedBytes || 0)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Feature Navigation Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">

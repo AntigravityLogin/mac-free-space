@@ -6,6 +6,9 @@ import { promisify } from 'util'
 import { CleanResult } from '../../types'
 import { logger } from './logger'
 import { validateCleanPath, getDirectorySize } from './cleaner'
+import { adminRmScript } from './pathSafety'
+import { isPathWhitelisted } from './whitelist'
+import { recordCleanup } from './history'
 import { CACHE_KEYS, CACHE_TTL, scanCache } from './cache'
 import * as fsSync from 'fs'
 
@@ -706,10 +709,7 @@ async function removeLaunchItem(itemPath: string, requiresAdmin: boolean): Promi
     await execFileAsync('launchctl', ['unload', itemPath]).catch(() => {})
     
     if (requiresAdmin) {
-      await execFileAsync('osascript', [
-        '-e',
-        `do shell script "rm -f ${itemPath.replace(/"/g, '\\"')}" with administrator privileges`
-      ])
+      await execFileAsync('osascript', ['-e', adminRmScript(itemPath, false)])
     } else {
       await fs.unlink(itemPath)
     }
@@ -737,15 +737,18 @@ export async function executeUninstall(plan: UninstallPlan, permanent = false): 
   for (const item of itemsToRemove) {
     try {
       const validatedPath = validateCleanPath(item.path)
-      
+
+      if (await isPathWhitelisted(validatedPath)) {
+        result.failedPaths.push({ path: validatedPath, error: 'Путь находится в белом списке' })
+        logger.warn('uninstaller', `Пропущен защищённый путь из белого списка: ${validatedPath}`)
+        continue
+      }
+
       let success = false
       if (item.type === 'launch-agent' || item.type === 'launch-daemon') {
         success = await removeLaunchItem(validatedPath, plan.requiresAdmin)
       } else if (plan.requiresAdmin && (validatedPath.startsWith('/Library/') || validatedPath.startsWith('/System/Library/'))) {
-        await execFileAsync('osascript', [
-          '-e',
-          `do shell script "rm -rf ${validatedPath.replace(/"/g, '\\"')}" with administrator privileges`
-        ])
+        await execFileAsync('osascript', ['-e', adminRmScript(validatedPath, true)])
         success = true
       } else if (permanent) {
         await fs.rm(validatedPath, { recursive: true, force: true })
@@ -771,7 +774,11 @@ export async function executeUninstall(plan: UninstallPlan, permanent = false): 
   try {
     const appPath = appInfo.appPath
     const validatedAppPath = validateCleanPath(appPath)
-    
+
+    if (await isPathWhitelisted(validatedAppPath)) {
+      throw new Error('Приложение находится в белом списке')
+    }
+
     let success = false
     if (permanent) {
       await fs.rm(validatedAppPath, { recursive: true, force: true })
@@ -795,6 +802,7 @@ export async function executeUninstall(plan: UninstallPlan, permanent = false): 
   if (result.deletedPaths.length > 0) {
     const { invalidateDiskCaches } = await import('./cache')
     invalidateDiskCaches()
+    await recordCleanup({ source: 'uninstaller', freedBytes: result.freedBytes, itemCount: result.deletedPaths.length, permanent })
   }
   
   const { notificationService } = await import('./notifications')

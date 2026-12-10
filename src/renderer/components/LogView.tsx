@@ -52,6 +52,8 @@ export const LogView: React.FC = () => {
   const [autoScroll, setAutoScroll] = useState<boolean>(true)
   const [copied, setCopied] = useState<boolean>(false)
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
+  const [showAllLogs, setShowAllLogs] = useState(false)
+  const RENDER_LIMIT = 500
 
   const logContainerRef = useRef<HTMLDivElement>(null)
 
@@ -62,8 +64,8 @@ export const LogView: React.FC = () => {
     const loadLogs = async () => {
       setLoading(true)
       try {
-        if ((window as any).electronAPI?.getLogs) {
-          const initial = await (window as any).electronAPI.getLogs()
+        if (window.electronAPI?.getLogs) {
+          const initial = await window.electronAPI.getLogs()
           setLogs(initial || [])
         }
       } catch (err) {
@@ -75,9 +77,11 @@ export const LogView: React.FC = () => {
 
     loadLogs()
 
-    if ((window as any).electronAPI?.onLogEntry) {
-      unsubscribe = (window as any).electronAPI.onLogEntry((entry: LogEntry) => {
-        setLogs((prev) => [...prev, entry])
+    if (window.electronAPI?.onLogEntry) {
+      unsubscribe = window.electronAPI.onLogEntry((entry: LogEntry) => {
+        // Mirror the main-process ring buffer so renderer state cannot
+        // grow unbounded during a long session.
+        setLogs((prev) => [...prev, entry].slice(-5000))
       })
     }
 
@@ -95,8 +99,8 @@ export const LogView: React.FC = () => {
 
   const handleClearLogs = async () => {
     try {
-      if ((window as any).electronAPI?.clearLogs) {
-        await (window as any).electronAPI.clearLogs()
+      if (window.electronAPI?.clearLogs) {
+        await window.electronAPI.clearLogs()
         setLogs([])
         setExpandedIds(new Set())
       }
@@ -107,8 +111,8 @@ export const LogView: React.FC = () => {
 
   const handleRefresh = async () => {
     try {
-      if ((window as any).electronAPI?.getLogs) {
-        const fresh = await (window as any).electronAPI.getLogs()
+      if (window.electronAPI?.getLogs) {
+        const fresh = await window.electronAPI.getLogs()
         setLogs(fresh || [])
       }
     } catch (err) {
@@ -429,7 +433,16 @@ export const LogView: React.FC = () => {
               </p>
             </div>
           ) : (
-            filteredLogs.map((log) => {
+            <>
+              {!showAllLogs && filteredLogs.length > RENDER_LIMIT && (
+                <button
+                  onClick={() => setShowAllLogs(true)}
+                  className="w-full py-2 text-[11px] text-zinc-400 hover:text-zinc-200 bg-zinc-900/60 border border-zinc-800 rounded-lg transition"
+                >
+                  Показано последние {RENDER_LIMIT} из {filteredLogs.length} — показать все
+                </button>
+              )}
+              {(showAllLogs ? filteredLogs : filteredLogs.slice(-RENDER_LIMIT)).map((log) => {
               const isExpanded = expandedIds.has(log.id)
               const hasDetails = log.details !== undefined && log.details !== null
 
@@ -517,7 +530,8 @@ export const LogView: React.FC = () => {
                   )}
                 </div>
               )
-            })
+              })}
+            </>
           )}
         </div>
       </div>

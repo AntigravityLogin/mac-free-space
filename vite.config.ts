@@ -13,18 +13,18 @@ export default defineConfig({
         build: {
           outDir: 'dist-electron/main',
           rollupOptions: {
-            external: ['electron', 'fs', 'path', 'os', 'child_process', 'crypto', 'util', 'url'],
+            external: ['electron', 'fs', 'path', 'os', 'child_process', 'crypto', 'util', 'url', 'electron-updater'],
             output: {
               format: 'cjs',
               entryFileNames: 'index.cjs',
-              inlineDynamicImports: true
+              codeSplitting: false
             }
           }
         }
       }
     }),
     electron({
-      entry: 'src/preload/index.cjs',
+      entry: 'src/preload/index.ts',
       onstart(options) {
         options.reload()
       },

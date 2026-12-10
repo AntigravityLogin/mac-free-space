@@ -1,5 +1,18 @@
 import * as fs from 'fs/promises'
 import * as path from 'path'
+import { execFile } from 'child_process'
+import { BrowserWindow } from 'electron'
+
+const execFileAsync = (file: string, args: string[], options: { timeout?: number }) =>
+  new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+    execFile(file, args, options, (error, stdout, stderr) => {
+      if (error) {
+        reject(Object.assign(error, { stdout, stderr }))
+      } else {
+        resolve({ stdout: stdout as string, stderr: stderr as string })
+      }
+    })
+  })
 
 /**
  * Configuration options for directory scanning
@@ -259,13 +272,14 @@ export class DirectoryScanner {
     } = options
 
     const queue: Array<{ dir: string; depth: number }> = [{ dir: rootPath, depth: 0 }]
+    let head = 0
 
-    while (queue.length > 0) {
+    while (head < queue.length) {
       if (signal?.aborted) {
         throw new DOMException('Scan cancelled', 'AbortError')
       }
 
-      const current = queue.shift()!
+      const current = queue[head++]
       if (current.depth > maxDepth) continue
 
       let entries: Array<{ name: string; isDirectory: boolean; isSymlink: boolean; path: string }>
@@ -293,7 +307,7 @@ export class DirectoryScanner {
         let modifiedTime = Date.now()
 
         try {
-          const stats = await fs.stat(entry.path)
+          const stats = await fs.lstat(entry.path)
           size = stats.size
           modifiedTime = stats.mtimeMs
         } catch {
@@ -570,8 +584,23 @@ export class DirectoryScanner {
     itemCount: number
     modifiedTime: number
   }>> {
-    const results = await Promise.all(
-      (await this.getDirectoryEntries(dirPath, options)).map(async (entry) => {
+    const entries = await this.getDirectoryEntries(dirPath, options)
+    const results: Array<{
+      name: string
+      path: string
+      size: number
+      isDirectory: boolean
+      isSymlink: boolean
+      itemCount: number
+      modifiedTime: number
+    }> = []
+    // Bounded concurrency: `du` per child without a limit forks hundreds
+    // of processes when scanning e.g. /System/Volumes/Data.
+    const CONCURRENCY = 8
+    for (let i = 0; i < entries.length; i += CONCURRENCY) {
+      const chunk = entries.slice(i, i + CONCURRENCY)
+      const chunkResults = await Promise.all(
+        chunk.map(async (entry) => {
         let size = 0
         let itemCount = 0
 
@@ -593,8 +622,10 @@ export class DirectoryScanner {
           itemCount,
           modifiedTime: entry.modifiedTime,
         }
-      })
-    )
+        }),
+      )
+      results.push(...chunkResults)
+    }
 
     // Sort by size descending
     results.sort((a, b) => b.size - a.size)
@@ -650,13 +681,14 @@ export class DirectoryScanner {
     let dirCount = 0
 
     const queue: Array<{ dir: string; depth: number }> = [{ dir: dirPath, depth: 0 }]
+    let head = 0
 
-    while (queue.length > 0) {
+    while (head < queue.length) {
       if (options.signal?.aborted) {
         throw new DOMException('Scan cancelled', 'AbortError')
       }
 
-      const current = queue.shift()!
+      const current = queue[head++]
       if (current.depth > options.maxDepth) continue
 
       let entries: Array<{ name: string; isDirectory: boolean; isSymlink: boolean; path: string }>
@@ -682,7 +714,7 @@ export class DirectoryScanner {
 
         let size = 0
         try {
-          const stats = await fs.stat(entry.path)
+          const stats = await fs.lstat(entry.path)
           size = stats.size
         } catch {
           // Ignore
@@ -720,18 +752,22 @@ export class DirectoryScanner {
    * Run `du -sk -x` for fast directory size estimation
    */
   private async runDu(targetPath: string): Promise<{ sizeBytes: number; success: boolean }> {
-    return new Promise((resolve) => {
-      const { exec } = require('child_process')
-      exec(`du -sk -x "${targetPath.replace(/"/g, '\\"')}" 2>/dev/null`, { timeout: 30000 }, (err: Error | null, stdout: string) => {
-        const out = stdout || ''
-        const m = out.trim().match(/^(\d+)/)
-        if (m) {
-          resolve({ sizeBytes: parseInt(m[1], 10) * 1024, success: !err })
-        } else {
-          resolve({ sizeBytes: 0, success: false })
-        }
-      })
-    })
+    try {
+      // execFile (no shell): paths with $, `, ", spaces are passed literally.
+      // du exits non-zero on permission errors but still prints partial totals,
+      // so stdout is parsed even when the command "fails".
+      const { stdout } = await execFileAsync('du', ['-sk', '-x', targetPath], { timeout: 30000 }).catch((e: any) => ({
+        stdout: (e && e.stdout) || '',
+        stderr: '',
+      }))
+      const m = (stdout || '').trim().match(/^(\d+)/)
+      if (m) {
+        return { sizeBytes: parseInt(m[1], 10) * 1024, success: true }
+      }
+      return { sizeBytes: 0, success: false }
+    } catch {
+      return { sizeBytes: 0, success: false }
+    }
   }
 
   /**
@@ -762,7 +798,6 @@ export class DirectoryScanner {
  */
 function broadcastScanProgress(scanId: string, progress: ScanProgress): void {
   try {
-    const { BrowserWindow } = require('electron')
     const windows = BrowserWindow.getAllWindows()
     for (const win of windows) {
       if (!win.isDestroyed()) {

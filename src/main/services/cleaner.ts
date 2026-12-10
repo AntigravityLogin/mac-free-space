@@ -7,37 +7,11 @@ import { logger } from './logger'
 import { CACHE_KEYS, CACHE_TTL, withCache, invalidateDiskCaches } from './cache'
 import { directoryScanner } from './scanner'
 import { notificationService } from './notifications'
+import { isPathWhitelisted } from './whitelist'
+import { recordCleanup } from './history'
+import { validateCleanPath } from './pathSafety'
 
-// Allowed root directories for cleanup operations (security whitelist)
-const ALLOWED_CLEAN_ROOTS = [
-  os.homedir(),
-  '/Library/Caches',
-  '/Library/Logs',
-  '/private/var/log',
-  '/Applications',
-  '/System/Volumes/Data/Applications',
-  '/opt/homebrew',
-  '/usr/local',
-] as const
-
-/**
- * Validates that a path is within allowed cleanup directories.
- * Prevents arbitrary file deletion via path traversal.
- */
-export function validateCleanPath(targetPath: string): string {
-  const normalized = path.resolve(targetPath)
-
-  const isAllowed = ALLOWED_CLEAN_ROOTS.some(root => {
-    const resolvedRoot = path.resolve(root)
-    return normalized.startsWith(resolvedRoot + path.sep) || normalized === resolvedRoot
-  })
-
-  if (!isAllowed) {
-    throw new Error(`Cleanup path not allowed: ${targetPath}. Allowed roots: ${ALLOWED_CLEAN_ROOTS.join(', ')}`)
-  }
-
-  return normalized
-}
+export { validateCleanPath, ALLOWED_CLEAN_ROOTS } from './pathSafety'
 
 /**
  * Get directory size using unified DirectoryScanner
@@ -46,6 +20,26 @@ export function validateCleanPath(targetPath: string): string {
 export async function getDirectorySize(dirPath: string, maxDepth = 20): Promise<number> {
   const result = await directoryScanner.getDirectorySize(dirPath, { maxDepth })
   return result.sizeBytes
+}
+
+async function scanChildren(dirPath: string): Promise<{ sizeBytes: number; subItems: Array<{ name: string; path: string; sizeBytes: number }> }> {
+  const subItems: Array<{ name: string; path: string; sizeBytes: number }> = []
+  let sizeBytes = 0
+  const entries = await fs.readdir(dirPath, { withFileTypes: true })
+  for (const entry of entries) {
+    const entryPath = path.join(dirPath, entry.name)
+    try {
+      const sz = entry.isDirectory() ? await getDirectorySize(entryPath, 3) : (await fs.stat(entryPath)).size
+      if (sz > 0) {
+        subItems.push({ name: entry.name, path: entryPath, sizeBytes: sz })
+        sizeBytes += sz
+      }
+    } catch {
+      // Skip unreadable entries
+    }
+  }
+  subItems.sort((a, b) => b.sizeBytes - a.sizeBytes)
+  return { sizeBytes, subItems }
 }
 
 async function scanSmartCleanItemsInternal(): Promise<CleanableItem[]> {
@@ -97,10 +91,11 @@ async function scanSmartCleanItemsInternal(): Promise<CleanableItem[]> {
     logger.warn('cleaner', `Не удалось просканировать кэши: ${err.message}`)
   }
 
-  // 2. User Logs (~/Library/Logs)
+  // 2. User Logs (~/Library/Logs) — children as subItems so the Logs
+  // directory itself (a protected root) is never deleted directly.
   const logsPath = path.join(home, 'Library', 'Logs')
   try {
-    const logSize = await getDirectorySize(logsPath, 2)
+    const { sizeBytes: logSize, subItems: logSubItems } = await scanChildren(logsPath)
     if (logSize > 0) {
       items.push({
         id: 'user-logs',
@@ -109,17 +104,18 @@ async function scanSmartCleanItemsInternal(): Promise<CleanableItem[]> {
         category: 'log',
         sizeBytes: logSize,
         description: 'Журналы событий и дампы сбоев программ.',
-        removable: true
+        removable: true,
+        subItems: logSubItems
       })
     }
   } catch (err: any) {
     logger.warn('cleaner', `Не удалось просканировать логи: ${err.message}`)
   }
 
-  // 3. User Trash (~/.Trash)
+  // 3. User Trash (~/.Trash) — children as subItems (never the .Trash dir itself)
   const trashPath = path.join(home, '.Trash')
   try {
-    const trashSize = await getDirectorySize(trashPath, 3)
+    const { sizeBytes: trashSize, subItems: trashSubItems } = await scanChildren(trashPath)
     if (trashSize > 0) {
       items.push({
         id: 'user-trash',
@@ -128,7 +124,8 @@ async function scanSmartCleanItemsInternal(): Promise<CleanableItem[]> {
         category: 'trash',
         sizeBytes: trashSize,
         description: 'Файлы, удаленные пользователем и занимающие место в корзине.',
-        removable: true
+        removable: true,
+        subItems: trashSubItems
       })
     }
   } catch (err: any) {
@@ -194,7 +191,7 @@ export async function scanSmartCleanItems(): Promise<CleanableItem[]> {
   return withCache(CACHE_KEYS.SMART_CLEAN, scanSmartCleanItemsInternal, CACHE_TTL.MEDIUM)
 }
 
-export async function cleanItems(paths: string[], permanent = false): Promise<CleanResult> {
+export async function cleanItems(paths: string[], permanent = false, source = 'cleaner'): Promise<CleanResult> {
   logger.info('cleaner', `Запущена очистка ${paths.length} элементов (режим: ${permanent ? 'навсегда' : 'перемещение в Корзину'})`, { paths })
   const result: CleanResult = {
     freedBytes: 0,
@@ -207,11 +204,21 @@ export async function cleanItems(paths: string[], permanent = false): Promise<Cl
       // SECURITY: Validate path is within allowed directories
       const validatedPath = validateCleanPath(itemPath)
 
+      // SECURITY: Respect the user's whitelist (path or any parent whitelisted)
+      if (await isPathWhitelisted(validatedPath)) {
+        result.failedPaths.push({ path: itemPath, error: 'Путь находится в белом списке и защищён от очистки' })
+        logger.warn('cleaner', `Пропущен защищённый путь из белого списка: ${validatedPath}`)
+        continue
+      }
+
       const stats = await fs.stat(validatedPath)
       const isDir = stats.isDirectory()
       const size = isDir ? await getDirectorySize(validatedPath, 3) : stats.size
 
-      if (permanent) {
+      // Items already inside ~/.Trash: "move to trash" is a no-op error there,
+      // so permanent removal is the correct semantics (emptying the trash).
+      const alreadyInTrash = path.basename(path.dirname(validatedPath)) === '.Trash'
+      if (permanent || alreadyInTrash) {
         try {
           await fs.rm(validatedPath, { recursive: true, force: true })
         } catch (rmErr: any) {
@@ -248,6 +255,7 @@ export async function cleanItems(paths: string[], permanent = false): Promise<Cl
   // Invalidate caches after successful cleanup
   if (result.deletedPaths.length > 0) {
     invalidateDiskCaches()
+    await recordCleanup({ source, freedBytes: result.freedBytes, itemCount: result.deletedPaths.length, permanent })
   }
 
   // Show macOS notification

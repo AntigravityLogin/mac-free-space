@@ -3,6 +3,15 @@ import * as path from 'path'
 import * as os from 'os'
 import { app } from 'electron'
 import { logger } from './logger'
+import { isPathWhitelistedPath } from './pathSafety'
+
+export { isPathWhitelistedPath }
+
+/** True when targetPath (or a parent of it) is in the user's whitelist. */
+export async function isPathWhitelisted(targetPath: string): Promise<boolean> {
+  const list = await getWhitelist()
+  return isPathWhitelistedPath(targetPath, list)
+}
 
 function getWhitelistFilePath(): string {
   try {
